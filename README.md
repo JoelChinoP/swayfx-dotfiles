@@ -109,6 +109,13 @@ cd ~/swayfx-dotfile
 After the chain completes, log out and log back in on TTY1 — `~/.zprofile`
 will start SwayFX automatically.
 
+## Temporary awake mode
+
+Run `awake` in a terminal to pause idle locking, screen blanking, and suspension.
+Closing the lid powers off only the internal panel while applications keep
+running; opening it restores the panel. External monitors remain available.
+Manual locking still works. Press Ctrl+C to restore the normal idle policy.
+
 ## Remote OpenCode access
 
 Stage 06 installs Tailscale and keeps `tailscaled.service` enabled. It
@@ -211,6 +218,9 @@ written and tested, the legacy files will be removed.
 | `Mod+f`                | Maximize/restore                    |
 | `Mod+Shift+f`          | Toggle fullscreen                   |
 | `Mod+w`                | Join/use tabbed workspace layout    |
+| `Alt+Tab` / `Alt+Shift+Tab` | Cycle current-workspace windows forward/backward |
+| `Mod+Tab`              | Return to the previous workspace    |
+| `Ctrl+Mod+Left/Right`  | Previous/next workspace             |
 | `Mod+m` / `Mod+Shift+m`| Send to / show scratchpad           |
 | `Mod+h/j/k/l`          | Move focus                          |
 | `Mod+Shift+h/j/k/l`    | Move window                         |
@@ -220,6 +230,10 @@ written and tested, the legacy files will be removed.
 | `Mod+Ctrl+v`           | Clipboard history (cliphist+fuzzel) |
 | `Print` / `Mod+Print`  | Screenshot region / full            |
 | `Mod+Shift+Print`      | Screenshot region + crop/edit       |
+
+Window cycling includes inactive tabs and floating windows in stable creation
+order, wrapping within the current workspace. Hidden scratchpad windows are
+excluded. Sway exits an obstructing fullscreen window when focusing another one.
 
 Bottom-bar taskbar clicks: **left** = minimize/restore, **right** =
 maximize, **middle** = close. Hidden windows are summarized by a global

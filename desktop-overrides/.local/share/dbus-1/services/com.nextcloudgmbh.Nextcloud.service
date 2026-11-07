@@ -1,0 +1,6 @@
+# Verified against: https://dbus.freedesktop.org/doc/dbus-daemon.1.html
+# Reviewed: 2026-10-17
+# DEVIATION: reject passive CloudProviders activation; launch Nextcloud manually.
+[D-BUS Service]
+Name=com.nextcloudgmbh.Nextcloud
+Exec=/usr/bin/false

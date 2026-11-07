@@ -22,3 +22,4 @@ window-show-tab-bar = auto
 
 confirm-close-surface = true
 copy-on-select = clipboard
+selection-clear-on-copy = true

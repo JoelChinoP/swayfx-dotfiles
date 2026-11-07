@@ -404,6 +404,7 @@ Not part of stages 00–10 by default. Install manually when needed.
 | `helvum`          | PipeWire patchbay GUI                                 |
 | `playerctl`       | already in stage 06; mentioned for completeness       |
 | `gnome-disk-utility` | partition / disk GUI                              |
+| `gnome-keyring` | encrypted login keyring; optional greetd PAM integration and unified systemd/D-Bus activation |
 | `fprintd` + `libfprint-elanmoc2-0c90-git` | experimental fingerprint auth for ASUS ELAN `04f3:0c90` |
 
 ---

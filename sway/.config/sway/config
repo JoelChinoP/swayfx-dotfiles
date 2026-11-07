@@ -1,7 +1,7 @@
 # SwayFX desktop config.
 #
 # Verified against: https://github.com/WillPower3309/swayfx, sway(5)
-# Reviewed: 2026-09-06
+# Reviewed: 2026-11-05
 
 set $mod Mod4
 set $term ghostty
@@ -141,6 +141,10 @@ exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-battery-alert -
 # `lock` answers loginctl lock-session; before-sleep re-locks defensively.
 exec swayidle -w timeout 600 'swaylock -f' timeout 840 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' timeout 1020 'systemctl suspend' before-sleep 'swaylock -f' lock 'swaylock -f'
 
+# Awake keeps the laptop running with its internal panel powered off when shut.
+bindswitch --locked --reload lid:on exec ~/.local/bin/swayfx-keep-awake --lid-closed
+bindswitch --locked --reload lid:off exec ~/.local/bin/swayfx-keep-awake --lid-open
+
 # Two Waybar instances.
 exec_always sh -lc 'export PATH="$HOME/.local/bin:$PATH"; pkill -x waybar || true; waybar -c "$HOME/.config/waybar/top.jsonc" -s "$HOME/.config/waybar/top.css" & waybar -c "$HOME/.config/waybar/bottom.jsonc" -s "$HOME/.config/waybar/bottom.css" &'
 
@@ -170,6 +174,8 @@ bindsym $mod+m move scratchpad
 bindsym $mod+Shift+m scratchpad show
 
 # Focus.
+bindsym Mod1+Tab exec ~/.local/bin/swayfx-placement-daemon --focus-next
+bindsym Mod1+Shift+Tab exec ~/.local/bin/swayfx-placement-daemon --focus-prev
 bindsym $mod+h focus left
 bindsym $mod+j focus down
 bindsym $mod+k focus up

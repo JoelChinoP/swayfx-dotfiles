@@ -672,6 +672,14 @@ user = "greeter"
 authenticates through greetd without a classic PAM_TTY item, and
 `pam_securetty` can return `SERVICE_ERR` before user auth completes.
 
+The password-login template also integrates `pam_gnome_keyring.so` when
+installed. This laptop uses that template so the account password unlocks its
+encrypted `login` keyring; fingerprint remains enabled only for swaylock.
+The two GNOME Keyring D-Bus overrides in `desktop-overrides` delegate activation
+to `gnome-keyring-daemon.service`, sharing its existing control socket.
+Migrating an existing non-login keyring requires a backup and matching the
+account password; merely changing its display label is insufficient.
+
 After enabling, **comment** the `exec sway` block in `~/.zprofile` so
 TTY1 no longer races greetd.
 
@@ -866,6 +874,9 @@ bindsym $mod+Shift+m      scratchpad show
 bindsym $mod+Shift+f      fullscreen toggle
 bindsym $mod+f            exec ~/.local/bin/swayfx-maximize
 bindsym $mod+w            exec ~/.local/bin/swayfx-placement-daemon --tabbed
+bindsym Mod1+Tab          exec ~/.local/bin/swayfx-placement-daemon --focus-next
+bindsym Mod1+Shift+Tab    exec ~/.local/bin/swayfx-placement-daemon --focus-prev
+bindsym $mod+Tab          workspace back_and_forth
 # bindsym $mod+v splitv  # Fibonacci owns split orientation
 # bindsym $mod+c splith
 bindsym $mod+Shift+b      exec ~/.local/bin/swayfx-waybar-bottom-toggle
@@ -1131,7 +1142,7 @@ scripts/.local/bin/
 ├── screenshot-full        # grim → ~/Pictures
 ├── screenshot-area        # grim -g "$(slurp)" → ~/Pictures + satty
 ├── swayfx-daemon-watch    # restart/replace wrapper for user IPC daemons
-├── swayfx-placement-daemon # placement + tabbed layout + border policy
+├── swayfx-placement-daemon # placement + window cycling + tabbed layout + borders
 ├── swayfx-refresh-rate    # 60 Hz on AC, 48 Hz on battery when native
 ├── swayfx-maximize        # floating maximize/restore toggle
 ├── swayfx-waycal-toggle   # opens/closes the top-clock calendar popup

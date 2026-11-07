@@ -79,9 +79,16 @@ Mapping to SwayFX features:
 | Window mode            | floating by default; maximize/tile with `$mod+f`              |
 | Close from bar         | `wlr/taskbar` middle click                                   |
 | Tabbed                 | `$mod+w`; joins the focused window to the workspace tab group |
+| Cycle windows          | `Alt+Tab` / `Alt+Shift+Tab`; next/previous in the current workspace |
+| Previous workspace     | `$mod+Tab`; switch back to the previously focused workspace    |
 | Tile / split           | automatic Fibonacci splits; `$mod+e` toggles split direction |
 | Top bar                | Waybar instance with `top.jsonc` + `top.css`                 |
 | Bottom bar             | **Second Waybar instance** with taskbar + scratchpad indicator; manual toggle |
+
+Window cycling uses stable container creation order, includes floating windows
+and inactive tabs, and wraps within the current workspace. Hidden scratchpad
+windows stay outside the cycle. Focusing another window follows Sway's native
+behavior, including leaving fullscreen when it obscures the target.
 
 > **Upstream warning about `scratchpad_minimize`**: the SwayFX README says
 > "we recommend keeping this setting off, as there are many kinks to iron
@@ -208,6 +215,12 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   workspace-root tabbing, maximize state, and border policy.
 - **Lock**: `swaylock-effects` (AUR).
 - **Idle**: `swayidle`.
+- **Temporary awake mode**: the `awake` alias pauses `swayidle` and inhibits
+  lid-triggered suspension until Ctrl+C. While active, closing the lid powers
+  off only active internal panels; opening it powers them back on. Sway switch
+  bindings handle this without polling, including while manually locked and
+  across config reloads. Exiting `awake` restores panel power and the saved
+  idle command. External displays and window placement are preserved.
 - **Power menu**: `wlogout`. Lightweight fallback: `fuzzel --dmenu` script.
   The physical power key is handled by Sway (`XF86PowerOff`) and opens this
   menu; logind is configured with `HandlePowerKey=ignore` so it does not
@@ -263,6 +276,18 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **Blue-light filter**: `gammastep`.
 - **File manager**: Nautilus (preferred per user's stack note). Thunar is
   a lighter alternative if RAM is tight.
+- **Optional Nextcloud desktop client**: launch on demand only. A user D-Bus
+  service override rejects passive activation by Nautilus/CloudProviders so
+  opening Files cannot start Nextcloud and request the keyring password. Keep
+  its normal launcher and integration while running; leave session autostart
+  disabled. Fingerprint login does not unlock the encrypted keyring: its first
+  deliberate use by an application may prompt once per session.
+- **Login keyring**: this laptop uses password login in ReGreet so
+  `pam_gnome_keyring.so` can unlock the encrypted `login` keyring with the
+  account password. Fingerprint remains available in swaylock. Both GNOME
+  Keyring D-Bus activation names delegate to the existing systemd user service
+  to avoid duplicate daemons. Existing keyrings must be backed up and migrated
+  without deleting their contents; the keyring and account passwords must match.
 - **Browser**: `brave-origin-bin` (AUR on Arch, per Brave's upstream Linux
   installer) launched through `swayfx-browser` with Wayland + VAAPI flags.
   The project passes flags from the launcher instead of using a Brave flags
@@ -523,6 +548,9 @@ Grouped so a failure points to the responsible stage.
       the top bar visible.
 - [ ] `$mod+Shift+f` toggles fullscreen; `$mod+f` maximizes/restores and
       `$mod+w` creates a stable 28 px tabbed group without a workspace flash.
+- [ ] `Alt+Tab` / `Alt+Shift+Tab` cycle current-workspace windows in both
+      directions, including inactive tabs and floating windows; `$mod+Tab`
+      still switches to the previous workspace.
 - [ ] Terminal blurred at 0.85 while floating and opaque while tiled/tabbed;
       everything else remains opaque.
 

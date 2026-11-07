@@ -1,8 +1,8 @@
 #%PAM-1.0
 # greetd/ReGreet PAM policy.
 #
-# Verified against: pam_securetty(8), Arch system-local-login PAM layout
-# Reviewed: 2026-05-12
+# Verified against: https://wiki.archlinux.org/title/GNOME/Keyring, pam_securetty(8)
+# Reviewed: 2026-11-04
 #
 # DEVIATION: do not use pam_securetty here. ReGreet runs through greetd
 # without a classic PAM_TTY item, and pam_securetty returns SERVICE_ERR
@@ -11,6 +11,8 @@
 
 auth       requisite    pam_nologin.so
 auth       include      system-local-login
+-auth      optional     pam_gnome_keyring.so
 account    include      system-local-login
 session    include      system-local-login
+-session   optional     pam_gnome_keyring.so auto_start
 password   include      system-local-login

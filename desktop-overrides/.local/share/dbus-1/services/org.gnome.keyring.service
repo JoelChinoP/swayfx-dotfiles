@@ -1,0 +1,7 @@
+# Verified against: https://dbus.freedesktop.org/doc/dbus-daemon.1.html
+# Reviewed: 2026-11-04
+# DEVIATION: both activation names must resolve to the same user service.
+[D-BUS Service]
+Name=org.gnome.keyring
+Exec=/usr/bin/gnome-keyring-daemon --start --foreground --components=secrets
+SystemdService=gnome-keyring-daemon.service

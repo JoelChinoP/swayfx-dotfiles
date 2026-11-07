@@ -46,6 +46,43 @@ automáticamente junto con el resto de los paquetes Stow.
 | `satty.desktop`                      | satty                | Nombre en español                             |
 | `vesktop.desktop`                    | Discord (Vesktop)    | Nombre en español, `StartupWMClass=Vesktop`   |
 
+## Nextcloud: manual launch
+
+Nextcloud's system desktop entry advertises `org.freedesktop.CloudProviders`.
+Nautilus discovers it and D-Bus starts `nextcloud --background`, independently
+of Nextcloud's **Launch on system startup** setting. This can trigger a keyring
+unlock prompt just from opening Files.
+
+The user service at
+`.local/share/dbus-1/services/com.nextcloudgmbh.Nextcloud.service` overrides the
+system activation command with `/usr/bin/false`. Manual launch still starts
+Nextcloud normally and publishes its D-Bus service, allowing file-manager
+integration while it is running. Keep session autostart disabled too.
+
+A desktop-entry override alone is insufficient: libcloudproviders scans system
+desktop files directly, rather than respecting user desktop-entry precedence.
+Use the D-Bus activation override instead of modifying package-owned files.
+
+After applying, quit Nextcloud and reopen Nautilus to verify that it stays
+stopped. Launching Nextcloud explicitly still enables synchronization until
+it is quit. With fingerprint login, the encrypted keyring may ask for its
+password on the first deliberate use by an application; the
+fingerprint does not supply a password to decrypt it.
+
+## GNOME Keyring: one activation owner
+
+`org.freedesktop.secrets.service` and `org.gnome.keyring.service` both name
+`gnome-keyring-daemon.service` as their `SystemdService`. The user socket and
+D-Bus requests therefore share one daemon instead of racing separate processes.
+The upstream `Exec` remains the fallback for a session bus without systemd
+activation support.
+
+For automatic unlocking, install the password-login `system/pam.d/greetd`
+template and use an encrypted `login` keyring with the account password.
+Fingerprint unlock in swaylock does not need to unlock the keyring again.
+An existing differently named keyring must be backed up and migrated with
+the daemon stopped; changing only its display label does not change its ID.
+
 ## Agregar un nuevo override
 
 1. Copiar el `.desktop` original: `cp /usr/share/applications/foo.desktop desktop-overrides/.local/share/applications/`

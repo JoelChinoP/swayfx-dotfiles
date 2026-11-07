@@ -1,8 +1,8 @@
 #!/usr/bin/python3
-"""SwayFX window placement, layout, and border policy daemon."""
+"""SwayFX window placement, focus, layout, and border policy daemon."""
 
 # Verified against: https://github.com/altdesktop/i3ipc-python, sway-ipc(7)
-# Reviewed: 2026-08-24
+# Reviewed: 2026-11-05
 
 from __future__ import annotations
 
@@ -305,6 +305,32 @@ def visible_workspace_windows(ws) -> list:
         for con in walk(ws)
         if is_window(con) and not has_mark(con, NO_PLACE_MARK)
     ]
+
+
+def focus_workspace_window(conn, direction: int) -> int:
+    focused = conn.get_tree().find_focused()
+    if focused is None:
+        return 0
+    ws = focused.workspace()
+    if ws is None or ws.name == "__i3_scratch":
+        return 0
+
+    # Raising floating windows reorders the tree; IDs keep the cycle stable.
+    windows = sorted(visible_workspace_windows(ws), key=lambda con: con.id)
+    if not windows:
+        return 0
+    index = next(
+        (i for i, con in enumerate(windows) if con.id == focused.id),
+        -1 if direction > 0 else 0,
+    )
+    target = windows[(index + direction) % len(windows)]
+    if target.id == focused.id:
+        return 0
+    for reply in target.command("focus"):
+        if not reply.success:
+            print(f"swayfx-placement-daemon: {reply.error}", file=sys.stderr)
+            return 1
+    return 0
 
 
 def set_border(con, style: str) -> None:
@@ -707,16 +733,71 @@ def self_test() -> None:
     assert borderless.commands == []
     autosplit(no_autosplit)
 
+    focus_commands = []
+    cycle_ws = Stub(id=100, name="2", nodes=[], floating_nodes=[])
+    cycle_focus = cycle_ws
+    cycle_ws.workspace = lambda: cycle_ws
+    cycle_tree = Stub(find_focused=lambda: cycle_focus)
+    cycle_conn = Stub(get_tree=lambda: cycle_tree)
+
+    def cycle_window(con_id, **values):
+        return Stub(
+            id=con_id,
+            workspace=lambda: cycle_ws,
+            command=lambda command: (
+                focus_commands.append((con_id, command)) or [Stub(success=True)]
+            ),
+            **values,
+        )
+
+    hidden_tab = cycle_window(10, app_id="vesktop", visible=False)
+    active_tab = cycle_window(20, app_id=TERMINAL_APP_ID, visible=True)
+    floating_x11 = cycle_window(30, window=123, floating="user_on")
+    sentinel = cycle_window(40, app_id="test", marks=[NO_PLACE_MARK])
+    cycle_ws.nodes = [Stub(nodes=[active_tab, hidden_tab])]
+    cycle_ws.floating_nodes = [sentinel, floating_x11]
+
+    # Both directions wrap across hidden tabs and floating X11 windows.
+    for current, direction, expected in (
+        (hidden_tab, 1, 20), (active_tab, 1, 30), (floating_x11, 1, 10),
+        (hidden_tab, -1, 30), (floating_x11, -1, 20), (active_tab, -1, 10),
+        (cycle_ws, 1, 10), (cycle_ws, -1, 30),
+    ):
+        cycle_focus = current
+        assert focus_workspace_window(cycle_conn, direction) == 0
+        assert focus_commands.pop() == (expected, "focus")
+        cycle_ws.floating_nodes.reverse()
+
+    cycle_focus = active_tab
+    cycle_ws.nodes = [active_tab]
+    cycle_ws.floating_nodes = []
+    assert focus_workspace_window(cycle_conn, 1) == 0
+    cycle_ws.nodes = []
+    cycle_focus = cycle_ws
+    assert focus_workspace_window(cycle_conn, -1) == 0
+    cycle_ws.name = "__i3_scratch"
+    cycle_ws.nodes = [hidden_tab, active_tab]
+    assert focus_workspace_window(cycle_conn, 1) == 0
+    cycle_focus = None
+    assert focus_workspace_window(cycle_conn, 1) == 0
+    assert focus_commands == []
+
 
 def main() -> int:
     if sys.argv[1:] == ["--self-test"]:
         self_test()
         return 0
-    if sys.argv[1:] not in ([], ["--tabbed"]):
-        print("usage: swayfx-placement-daemon [--tabbed|--self-test]", file=sys.stderr)
+    if sys.argv[1:] not in ([], ["--tabbed"], ["--focus-next"], ["--focus-prev"]):
+        print(
+            "usage: swayfx-placement-daemon "
+            "[--tabbed|--focus-next|--focus-prev|--self-test]",
+            file=sys.stderr,
+        )
         return 2
 
     conn = i3ipc.Connection()
+    if sys.argv[1:] in (["--focus-next"], ["--focus-prev"]):
+        return focus_workspace_window(conn, 1 if sys.argv[1] == "--focus-next" else -1)
     if sys.argv[1:] == ["--tabbed"]:
         set_workspace_tabbed(conn)
         return 0

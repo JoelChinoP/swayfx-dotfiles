@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verified against: wlogout(1), fuzzel --dmenu, swaymsg(1)
-# Reviewed: 2026-07-08
+# Verified against: wlogout(1), fuzzel --dmenu, swaymsg(1), systemctl(1) sleep
+# Reviewed: 2026-11-08
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -27,7 +27,8 @@ acquire_menu_lock() {
 run_choice() {
     case "$1" in
         "Bloquear") exec swaylock -f ;;
-        "Suspender") exec systemctl suspend ;;
+        # logind "sleep": suspend-then-hibernate when hibernation is available.
+        "Suspender") exec systemctl sleep ;;
         "Salir") exec swaymsg exit ;;
         "Reiniciar") exec systemctl reboot ;;
         "Apagar") exec systemctl poweroff ;;

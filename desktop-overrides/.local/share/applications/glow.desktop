@@ -1,0 +1,12 @@
+[Desktop Entry]
+# Verified against: https://github.com/charmbracelet/glow, Desktop Entry Spec 1.5
+# Reviewed: 2026-11-08
+Type=Application
+Name=Vista previa Markdown
+Comment=Lee archivos Markdown en la terminal con glow
+Icon=text-markdown
+TryExec=glow
+Exec=ghostty -e glow -p %f
+Terminal=false
+Categories=Utility;TextTools;
+MimeType=text/markdown;text/x-markdown;

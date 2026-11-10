@@ -1,24 +1,183 @@
 #!/usr/bin/env bash
-# Verified against: cliphist(1), fuzzel --dmenu, wl-copy(1)
-# Reviewed: 2026-05-12
+# Clipboard history menu: pinned entries first, image thumbnails, paste on
+# select. Enter = copy + paste, Alt+1 = pin/unpin, Alt+2 = delete,
+# Alt+3 = name a pin, Alt+0 = wipe history (pins are kept).
+# Usage: swayfx-cliphist-menu [images]  (images = large previews, no labels)
+# Verified against: cliphist(1) 0.7, fuzzel(1) 1.15 --dmenu (rofi icon
+#   protocol, --with-nth/--accept-nth, custom-N exit codes), wl-copy(1),
+#   wtype(1), https://github.com/sentriz/cliphist/blob/master/contrib/cliphist-fuzzel-img
+# Reviewed: 2026-11-07
 
 set -euo pipefail
 IFS=$'\n\t'
 
-notify() {
-    command -v notify-send >/dev/null 2>&1 || return 0
-    notify-send "Portapapeles" "$1"
-}
+mode="${1:-all}"
+thumbs="${XDG_CACHE_HOME:-$HOME/.cache}/cliphist/thumbnails"
+pins="${XDG_DATA_HOME:-$HOME/.local/share}/swayfx-clipboard/pins"
+mkdir -p "$thumbs" "$pins"
 
-for cmd in cliphist fuzzel wl-copy; do
+for cmd in cliphist fuzzel wl-copy wtype jq; do
     command -v "$cmd" >/dev/null 2>&1 || {
-        notify "Falta el comando: $cmd"
+        notify-send "Portapapeles" "Falta el comando: $cmd" 2>/dev/null || true
         exit 1
     }
 done
 
-selection="$(cliphist list | fuzzel --dmenu --prompt="Portapapeles> ")" || exit 0
-[[ -n "$selection" ]] || exit 0
+# cliphist preview for images: "[[ binary data 3 KiB png 48x48 ]]".
+img_re='^\[\[ binary data (.+) (png|jpeg|jpg|webp|bmp|gif) ([0-9]+x[0-9]+) \]\]$'
 
-printf '%s' "$selection" | cliphist decode | wl-copy
-notify "Elemento restaurado."
+# Pin files are "<ns-timestamp>.<ext>" or "<ns-timestamp>__<name>.<ext>".
+pin_name() {
+    local base="${1%.*}"
+    [[ "$base" == *__* ]] && printf '%s' "${base#*__}"
+    return 0
+}
+
+# Ask for a name and rename the pin file; empty name clears it.
+rename_pin() {
+    local f="$1" name
+    name="$(fuzzel --dmenu --prompt-only='󰏫  ' --search="$(pin_name "$f")" \
+        --font='FiraCode Nerd Font:size=10' --width=40 < /dev/null)" || return 0
+    name="$(printf '%s' "$name" | tr '/\t\n' '-  ' | head -c 60)"
+    local ts="${f%%[._]*}" ext="${f##*.}"
+    local new="$ts${name:+__$name}.$ext"
+    [[ "$new" == "$f" ]] || mv -f "$pins/$f" "$pins/$new"
+}
+
+preview() {
+    cliphist list | awk -F'\t' -v id="$1" '$1 == id { sub(/^[^\t]*\t/, ""); print }' || true
+}
+
+# One line per entry: "<key>\t<label>[\0icon\x1f<path>]".
+# key = h:<cliphist id> or p:<pin file name>.
+entries() {
+    local f label line id text thumb
+    local -A keep=()
+
+    while IFS= read -r f; do
+        [[ -n "$f" ]] || continue
+        if [[ "$f" == *.txt ]]; then
+            [[ "$mode" == images ]] && continue
+            label="$(pin_name "$f")"
+            [[ -n "$label" ]] || label="$(head -c 200 "$pins/$f" | tr '\t\n' '  ')"
+            printf 'p:%s\t󰐃  %s\n' "$f" "$label"
+        else
+            label="$(pin_name "$f")"
+            label="󰐃  ${label:-${f##*.}}"
+            [[ "$mode" == images ]] && label=""
+            printf 'p:%s\t%s\0icon\x1f%s\n' "$f" "$label" "$pins/$f"
+        fi
+    done < <(ls -1t "$pins")
+
+    while IFS= read -r line; do
+        id="${line%%$'\t'*}"
+        text="${line#*$'\t'}"
+        if [[ "$text" =~ $img_re ]]; then
+            thumb="$thumbs/$id.${BASH_REMATCH[2]}"
+            [[ -s "$thumb" ]] || cliphist decode "$id" > "$thumb"
+            keep["${thumb##*/}"]=1
+            label="${BASH_REMATCH[2]} ${BASH_REMATCH[3]} · ${BASH_REMATCH[1]}"
+            [[ "$mode" == images ]] && label=""
+            printf 'h:%s\t%s\0icon\x1f%s\n' "$id" "$label" "$thumb"
+        elif [[ "$mode" != images ]]; then
+            printf 'h:%s\t%s\n' "$id" "${text//$'\t'/ }"
+        fi
+    done < <(cliphist list)
+
+    # Drop thumbnails of entries no longer in the history.
+    for f in "$thumbs"/*; do
+        [[ -e "$f" && -z "${keep[${f##*/}]:-}" ]] && rm -f "$f"
+    done
+    return 0
+}
+
+content() {
+    case "$1" in
+        h:*) cliphist decode "${1#h:}" ;;
+        p:*) cat "$pins/${1#p:}" ;;
+    esac
+}
+
+image_ext() {
+    case "$1" in
+        p:*.txt) return 1 ;;
+        p:*) printf '%s' "${1##*.}" ;;
+        h:*) [[ "$(preview "${1#h:}")" =~ $img_re ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
+    esac
+}
+
+paste() {
+    local app
+    sleep 0.15  # let focus return to the previous window after fuzzel closes
+    app="$(swaymsg -t get_tree | jq -r '.. | objects | select(.focused? == true) | .app_id // empty' | head -n1 || true)"
+    # Ghostty pastes text with Ctrl+Shift+V; Ctrl+V lets TUI agents read images.
+    if [[ "$app" == com.mitchellh.ghostty ]] && ! image_ext "$1" >/dev/null; then
+        wtype -M ctrl -M shift -k v -m shift -m ctrl
+    else
+        wtype -M ctrl -k v -m ctrl
+    fi
+}
+
+list="$(mktemp)"
+conf="$(mktemp)"
+trap 'rm -f "$list" "$conf"' EXIT
+
+if [[ "$mode" == images ]]; then
+    # Two large previews per page; ratio 0 disables fuzzel's centered
+    # "few matches" image with its label.
+    printf 'include=%s\nimage-size-ratio=0\n' \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/fuzzel/fuzzel.ini" > "$conf"
+    view=(--config="$conf" --hide-prompt --width=50 --lines=3 --line-height=140)
+else
+    view=(--prompt='󰅍  ' --width=60 --lines=12 --line-height=24)
+fi
+
+while true; do
+    entries > "$list"
+    rc=0
+    key="$(fuzzel --dmenu --placeholder='' --font='FiraCode Nerd Font:size=10' "${view[@]}" \
+        --with-nth=2 --accept-nth=1 --no-sort < "$list")" || rc=$?
+    [[ -n "$key" ]] || exit 0
+
+    case "$rc" in
+        0)
+            content "$key" | wl-copy
+            paste "$key"
+            exit 0
+            ;;
+        10)  # Alt+1: pin or unpin
+            if [[ "$key" == p:* ]]; then
+                rm -f "$pins/${key#p:}"
+            else
+                ext="$(image_ext "$key" || true)"
+                content "$key" > "$pins/$(date +%s%N).${ext:-txt}"
+            fi
+            ;;
+        11)  # Alt+2: delete
+            if [[ "$key" == p:* ]]; then
+                rm -f "$pins/${key#p:}"
+            else
+                cliphist delete <<< "${key#h:}"
+            fi
+            ;;
+        12)  # Alt+3: name a pin (pins history entries first)
+            if [[ "$key" == p:* ]]; then
+                f="${key#p:}"
+            else
+                ext="$(image_ext "$key" || true)"
+                f="$(date +%s%N).${ext:-txt}"
+                content "$key" > "$pins/$f"
+            fi
+            rename_pin "$f"
+            ;;
+        19)  # Alt+0: wipe history, keep pins
+            ok="$(printf 'No\nSí, vaciar historial\n' | fuzzel --dmenu --hide-prompt \
+                --font='FiraCode Nerd Font:size=10' --width=24 --lines=2 || true)"
+            if [[ "$ok" == Sí* ]]; then
+                cliphist wipe
+                rm -f "$thumbs"/*
+            fi
+            ;;
+        *) exit 0 ;;
+    esac
+done

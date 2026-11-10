@@ -41,7 +41,9 @@ automáticamente junto con el resto de los paquetes Stow.
 | `org.gnome.Loupe.desktop`            | Loupe                | Nombre en español + MimeTypes imágenes        |
 | `org.gnome.Nautilus.desktop`         | Nautilus             | `--new-window` + MimeType directorio          |
 | `org.gnome.Papers.desktop`           | Papers               | Nombre en español + MimeTypes PDF/EPUB        |
-| `org.gnome.TextEditor.desktop`       | Editor de Texto      | Nombre en español + MimeType texto            |
+| `org.gnome.TextEditor.desktop`       | Editor de Texto      | `swayfx-text-editor`: pestaña nueva o restaura sesión |
+| `glow.desktop`                       | Vista previa Markdown | `ghostty -e glow -p`, oculto sin `glow`      |
+| `xgps.desktop`, `xgpsspeed.desktop`  | gpsd (de waybar)     | `NoDisplay=true`                              |
 | `org.pulseaudio.pavucontrol.desktop` | pavucontrol          | Nombre en español                             |
 | `satty.desktop`                      | satty                | Nombre en español                             |
 | `vesktop.desktop`                    | Discord (Vesktop)    | Nombre en español, `StartupWMClass=Vesktop`   |

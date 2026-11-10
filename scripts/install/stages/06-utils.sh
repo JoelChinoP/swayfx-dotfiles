@@ -6,7 +6,7 @@
 #
 # Verified against: .claude/PLAN.md stage 06, https://wiki.archlinux.org/title/Tailscale,
 #                   https://gitlab.com/asus-linux/asusctl, busctl(1)
-# Reviewed: 2026-08-24
+# Reviewed: 2026-11-07
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -27,7 +27,7 @@ else
 fi
 
 UTIL_PKGS=(
-    wl-clipboard cliphist
+    wl-clipboard cliphist wtype glow
     grim slurp satty
     brightnessctl gammastep
     wdisplays pavucontrol playerctl
@@ -101,7 +101,7 @@ fi
 
 errs=0
 
-for cmd in wl-copy cliphist grim slurp brightnessctl gammastep wdisplays pavucontrol playerctl nmcli bluetoothctl notify-send jq ufw tailscale asusctl; do
+for cmd in wl-copy cliphist wtype glow grim slurp brightnessctl gammastep wdisplays pavucontrol playerctl nmcli bluetoothctl notify-send jq ufw tailscale asusctl; do
     if command -v "$cmd" >/dev/null 2>&1; then
         log_ok "command present: $cmd"
     else

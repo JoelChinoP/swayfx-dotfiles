@@ -1,0 +1,6 @@
+[Desktop Entry]
+# Hidden: gpsd is only a waybar dependency; its GUI tools are unused.
+Type=Application
+Name=xgps
+Exec=xgps
+NoDisplay=true

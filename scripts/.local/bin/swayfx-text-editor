@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Open GNOME Text Editor without losing its session:
+#   - with files: hand them to the editor (they open as tabs);
+#   - editor window exists: focus it, then Ctrl+T for a blank tab;
+#   - no window: plain launch, which restores the saved session.
+# Ctrl+T is only sent after Sway confirms an editor window has focus, so the
+# keystroke can never land in another app.
+# Verified against: gnome-text-editor --help, sway-ipc(7), wtype(1)
+# Reviewed: 2026-11-08
+
+set -euo pipefail
+
+app_id="org.gnome.TextEditor"
+
+(( $# == 0 )) || exec gnome-text-editor "$@"
+
+focused_app() {
+    swaymsg -t get_tree | jq -r '.. | objects | select(.focused? == true) | .app_id // empty'
+}
+
+con_id="$(swaymsg -t get_tree | jq -r --arg a "$app_id" \
+    'first(.. | objects | select(.app_id? == $a and (.pid? // 0) > 0) | .id) // empty')"
+
+[[ -n "$con_id" ]] || exec gnome-text-editor
+
+swaymsg "[con_id=$con_id] focus" >/dev/null
+
+for _ in {1..20}; do
+    if [[ "$(focused_app)" == "$app_id" ]]; then
+        wtype -M ctrl -k t -m ctrl
+        exit 0
+    fi
+    sleep 0.05
+done
+
+# Focus never reached the editor: do nothing rather than type elsewhere.
+exit 0

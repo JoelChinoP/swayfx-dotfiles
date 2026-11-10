@@ -4,7 +4,7 @@
 > changes, update CONTEXT first, then mirror it here. Stages in
 > [PLAN.md](PLAN.md) install from these lists.
 >
-> Last reviewed: 2026-08-26.
+> Last reviewed: 2026-11-07.
 
 ---
 
@@ -102,7 +102,7 @@ waybar otf-font-awesome
 
 #### Stage 06 — utils
 ```
-wl-clipboard cliphist
+wl-clipboard cliphist wtype glow
 grim slurp satty
 brightnessctl gammastep
 wdisplays pavucontrol playerctl
@@ -152,8 +152,16 @@ System tuning installed by the stage:
 /etc/sysctl.d/99-swayfx-zram.conf      # swappiness=180, page-cluster=0
 /etc/systemd/logind.conf.d/10-swayfx-power-key.conf
                                       # physical power key handled by Sway
+/etc/systemd/logind.conf.d/20-swayfx-lid-sleep.conf
+                                      # lid uses the sleep action (s2h)
 /etc/UPower/UPower.conf.d/50-swayfx-battery.conf
-                                      # suspend policy at 5%
+                                      # last-resort hibernate at 3%; upower
+                                      # enabled at boot
+/etc/mkinitcpio.conf.d/50-swayfx-resume.conf
+                                      # resume hook for hibernation
+/etc/tmpfiles.d/50-swayfx-hibernate.conf
+                                      # LZ4 hibernation image compression
+/swapfile                             # 16 GiB hibernation target
 ```
 
 #### Stage 99 — greetd (optional)
@@ -256,6 +264,13 @@ Justifications for non-obvious choices. Update only with CONTEXT first.
   `swaymsg -t get_outputs` for the active resolution. The verified
   internal panel exposes ~60 Hz and ~48 Hz at 1920x1080, so AC uses ~60 Hz
   and battery uses ~48 Hz for better efficiency.
+- **Low battery**: `swayfx-battery-alert` owns the user-facing policy (10%
+  countdown to sleep, notifications, 5% alarm with a cancellable 30 s
+  countdown before hibernating). UPower is enabled at boot only as the
+  session-independent last resort at 3%; a single owner per level avoids the
+  race seen on 2026-11-09. Idle,
+  lid, and menu sleep use logind's `sleep` action so a long suspend
+  hibernates at the low-battery alarm instead of draining to 0%.
 - **power-profiles-daemon**: rejected for the main path. Without GNOME or
   Plasma power UI it adds little here, and the fixed cpupower ceiling is
   the actual policy the user wants.
@@ -425,7 +440,7 @@ Not part of stages 00–10 by default. Install manually when needed.
 
 ## 6. Idle RAM budget
 
-**Target: < 600 MB.** Estimated baseline: ~560 MB. The 40 MB headroom
+**Target: < 600 MB.** Estimated baseline: ~578 MB. The ~22 MB headroom
 between the estimate and the ceiling exists so we never have to trade
 stability or convenience for a few MB.
 
@@ -445,7 +460,8 @@ stability or convenience for a few MB.
 | gammastep                       | ~5 MB      |
 | tailscaled                      | ~80 MB     |
 | asusd                           | ~12 MB     |
-| **Total estimated**             | **~560 MB**|
+| upowerd (enabled at boot)       | ~18 MB     |
+| **Total estimated**             | **~578 MB**|
 
 ### 6.1. RAM is not performance
 

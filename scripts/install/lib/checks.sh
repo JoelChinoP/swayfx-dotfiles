@@ -7,7 +7,7 @@
 # CHECK_LIVE=1 after logging into SwayFX to make live checks fatal.
 #
 # Verified against: .claude/CONTEXT.md acceptance checklist
-# Reviewed: 2026-08-23
+# Reviewed: 2026-11-07
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -220,13 +220,19 @@ check_cmd "zram0 present" bash -c 'zramctl 2>/dev/null | grep -q zram0'
 check_cmd "zram swappiness tuned" bash -c '[ "$(sysctl -n vm.swappiness 2>/dev/null)" = "180" ]'
 check_cmd "zram page-cluster tuned" bash -c '[ "$(sysctl -n vm.page-cluster 2>/dev/null)" = "0" ]'
 check_cmd "logind ignores physical power key" bash -c 'grep -q "^HandlePowerKey=ignore$" /etc/systemd/logind.conf.d/10-swayfx-power-key.conf'
-check_cmd "UPower suspend policy at 5%" bash -c '
+check_cmd "UPower last-resort hibernate at 3%" bash -c '
 conf=/etc/UPower/UPower.conf.d/50-swayfx-battery.conf
 grep -qx "UsePercentageForPolicy=true" "$conf" &&
 grep -qx "PercentageLow=20.0" "$conf" &&
-grep -qx "PercentageCritical=7.0" "$conf" &&
-grep -qx "PercentageAction=5.0" "$conf"
+grep -qx "PercentageCritical=5.0" "$conf" &&
+grep -qx "PercentageAction=3.0" "$conf" &&
+grep -qx "CriticalPowerAction=Hibernate" "$conf"
 '
+check_cmd "UPower enabled at boot" bash -c '[ "$(systemctl is-enabled upower.service 2>/dev/null)" = "enabled" ]'
+check_cmd "logind lid uses the sleep action" bash -c 'grep -qx "HandleLidSwitch=sleep" /etc/systemd/logind.conf.d/20-swayfx-lid-sleep.conf'
+check_cmd "hibernation swap file active" bash -c 'swapon --show=NAME --noheadings | grep -qx /swapfile'
+check_cmd "hibernation uses LZ4" bash -c '[ "$(cat /sys/module/hibernate/parameters/compressor 2>/dev/null)" = "lz4" ]'
+check_cmd "logind can hibernate" bash -c '[ "$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>/dev/null)" = "s \"yes\"" ]'
 check_cmd "starship config linked" bash -c 'test -e "$HOME/.config/starship.toml"'
 check_cmd "sway config linked" bash -c 'test -e "$HOME/.config/sway/config"'
 check_cmd "waybar top config linked" bash -c 'test -e "$HOME/.config/waybar/top.jsonc"'
@@ -245,6 +251,8 @@ for helper in \
     swayfx-placement-daemon \
     swayfx-screenshot \
     swayfx-cliphist-menu \
+    swayfx-cliphist-store \
+    swayfx-text-editor \
     swayfx-waybar-notifications \
     swayfx-waybar-bottom-toggle \
     swayfx-waycal-toggle \

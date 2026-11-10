@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Filter between `wl-paste --watch` and `cliphist store`: skip accidental
+# copies (fewer than 2 non-blank characters) and the HTML stub browsers
+# offer alongside copied images. Usage: swayfx-cliphist-store text|image
+# Verified against: cliphist(1) 0.7, wl-paste(1),
+#   https://github.com/sentriz/cliphist/blob/master/contrib/cliphist-fuzzel-img
+# Reviewed: 2026-11-07
+
+set -euo pipefail
+
+MAX_ITEMS=500
+
+[[ "${1:-text}" == image ]] && exec cliphist -max-items "$MAX_ITEMS" store
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+
+chars="$(tr -d '[:space:]' < "$tmp" | head -c 64 | LC_ALL=C.UTF-8 wc -m)"
+(( chars >= 2 )) || exit 0
+head -c 64 "$tmp" | grep -qi '^[[:space:]]*<meta http-equiv=' && exit 0
+
+cliphist -max-items "$MAX_ITEMS" store < "$tmp"

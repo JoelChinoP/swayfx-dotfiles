@@ -1,13 +1,13 @@
 # SwayFX desktop config.
 #
 # Verified against: https://github.com/WillPower3309/swayfx, sway(5)
-# Reviewed: 2026-11-05
+# Reviewed: 2026-11-07
 
 set $mod Mod4
 set $term ghostty
 set $launcher fuzzel
 set $files nautilus
-set $editor gnome-text-editor
+set $editor ~/.local/bin/swayfx-text-editor
 
 # Pure-black palette.
 set $bg          #000000
@@ -127,19 +127,21 @@ exec /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
 exec mako
 exec nm-applet --indicator
 exec blueman-applet
-exec wl-paste --type text --watch cliphist store
-exec wl-paste --type image --watch cliphist store
+exec wl-paste --type text --watch ~/.local/bin/swayfx-cliphist-store text
+exec wl-paste --type image --watch ~/.local/bin/swayfx-cliphist-store image
 exec gammastep
 # Reload may reset the active output mode without changing power source;
 # reconcile after Sway has finished applying its output configuration.
 exec_always sh -c 'sleep 1; exec "$HOME/.local/bin/swayfx-refresh-rate" --once'
 exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-refresh-rate --watch
-# Warn on each real percentage drop from 10% through 6%; locked sessions stay silent.
+# Low-battery policy: 10% sleeps after a 2-minute countdown, 9-6% notify,
+# 5% raises an alarm and hibernates. The charger cancels pending actions.
 exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-battery-alert --watch
 
-# Idle and lock: 10 min lock, 14 min screen off, 17 min suspend.
+# Idle and lock: 10 min lock, 14 min screen off, 17 min sleep.
+# `systemctl sleep` uses suspend-then-hibernate when hibernation is available.
 # `lock` answers loginctl lock-session; before-sleep re-locks defensively.
-exec swayidle -w timeout 600 'swaylock -f' timeout 840 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' timeout 1020 'systemctl suspend' before-sleep 'swaylock -f' lock 'swaylock -f'
+exec swayidle -w timeout 600 'swaylock -f' timeout 840 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' timeout 1020 'systemctl sleep' before-sleep 'swaylock -f' lock 'swaylock -f'
 
 # Awake keeps the laptop running with its internal panel powered off when shut.
 bindswitch --locked --reload lid:on exec ~/.local/bin/swayfx-keep-awake --lid-closed
@@ -277,6 +279,7 @@ bindgesture swipe:3:right workspace prev
 # Utilities.
 bindsym $mod+Ctrl+l exec swaylock -f
 bindsym $mod+Ctrl+v exec ~/.local/bin/swayfx-cliphist-menu
+bindsym $mod+Ctrl+Shift+v exec ~/.local/bin/swayfx-cliphist-menu images
 bindsym $mod+n exec nmgui
 bindsym $mod+Shift+b exec ~/.local/bin/swayfx-waybar-bottom-toggle
 bindsym Print exec ~/.local/bin/swayfx-screenshot area

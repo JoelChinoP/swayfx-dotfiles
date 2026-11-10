@@ -1,26 +1,93 @@
 #!/usr/bin/env bash
-# Play one warning on each discharging percentage from 10% through 6%.
+# Low-battery policy for the Sway session.
 #
-# Verified against: Linux power_supply sysfs, pw-play(1)
-# Reviewed: 2026-08-03
+#   10%      notification + double bell, then sleep after a 2-minute countdown
+#            (once per discharge; skipped while `awake` mode is active).
+#   9% - 6%  notification on each real drop; the bell is skipped while locked.
+#            Starting a discharge in this range (login, unplugging) only warns.
+#   5%       alarm twice (start and halfway; unmuted, speakers raised to 70%
+#            while it plays), then hibernate after 30 s (power off without
+#            hibernation).
+#   Waking up at 5% or less: the same two alarms with 60 s to connect the charger.
+#
+# Connecting the charger cancels any pending action: an online AC adapter is
+# checked every 0.5-1 s, before the battery status catches up. UPower is only a
+# last resort at 3% (system/UPower/UPower.conf.d/). On 2026-11-09 it hibernated
+# 15 s into this script's 5% alarm because both acted at 5%.
+#
+# Verified against: Linux power_supply sysfs ABI, systemctl(1) sleep/hibernate,
+#   logind.conf(5) SleepOperation=, notify-send(1), pw-play(1), wpctl(1)
+# Reviewed: 2026-11-08
 
 set -euo pipefail
 IFS=$'\n\t'
 
-SOUND_FILE="${SOUND_FILE:-/usr/share/sounds/freedesktop/stereo/dialog-warning.oga}"
+SOUND_DIR=/usr/share/sounds/freedesktop/stereo
+POWER_SUPPLY_DIR="${POWER_SUPPLY_DIR:-/sys/class/power_supply}"
+# A short bell, played twice: audible but discreet (the alarm is reserved for 5%).
+WARNING_SOUND="${WARNING_SOUND:-$SOUND_DIR/bell.oga}"
+WARNING_REPEAT="${WARNING_REPEAT:-2}"
+ALARM_SOUND="${ALARM_SOUND:-$SOUND_DIR/alarm-clock-elapsed.oga}"
+# Alarm clips per critical countdown, spread evenly (start and halfway):
+# 2 in the 60 s wake countdown, at 0 s and 15 s in the 30 s one.
+ALARM_PLAYS="${ALARM_PLAYS:-2}"
 WATCH_INTERVAL="${WATCH_INTERVAL:-15}"
+SLEEP_LEVEL="${SLEEP_LEVEL:-10}"
+SLEEP_DELAY="${SLEEP_DELAY:-120}"
+CRITICAL_LEVEL="${CRITICAL_LEVEL:-5}"
+CRITICAL_DELAY="${CRITICAL_DELAY:-30}"
+WAKE_DELAY="${WAKE_DELAY:-60}"
+# Power off if the system is still awake this long after the critical action.
+CRITICAL_RETRY="${CRITICAL_RETRY:-90}"
+# A pause between checks longer than this means the system slept meanwhile.
+RESUME_GAP="${RESUME_GAP:-30}"
+# The alarm unmutes the output; speakers are raised to at least this volume.
+ALARM_MIN_VOLUME="${ALARM_MIN_VOLUME:-0.70}"
+# Print actions instead of running them (used for testing).
+DRY_RUN="${SWAYFX_BATTERY_DRY_RUN:-0}"
 
+NOTIFY_ID=""
+ALERTED=0
+WOKE=1          # The first check counts as waking up (login or boot).
+CYCLE_RESET=0   # Set when the charger cancels an action.
+CRITICAL_AT=0
+SAVED_VOLUME=""
+SAVED_MUTED=0
+CHILD_PID=""
+ALARM_PID=""
+
+log() {
+    if (( DRY_RUN )); then printf 'LOG %s\n' "$*"; return 0; fi
+    logger -t swayfx-battery-alert -- "$*" 2>/dev/null || true
+}
+
+# Any online non-battery supply (AC adapter, USB-C PD) means external power.
+# Its "online" flag changes at once; the battery status can lag seconds behind.
+external_power_online() {
+    local supply
+
+    for supply in "$POWER_SUPPLY_DIR"/*; do
+        [[ -r "$supply/type" && -r "$supply/online" ]] || continue
+        if [[ "$(<"$supply/type")" != "Battery" && "$(<"$supply/online")" == "1" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Prints the lowest discharging battery capacity; fails on external power.
 discharging_capacity() {
     local supply type status capacity lowest=""
 
-    for supply in /sys/class/power_supply/*; do
+    external_power_online && return 1
+    for supply in "$POWER_SUPPLY_DIR"/*; do
         [[ -r "$supply/type" && -r "$supply/status" && -r "$supply/capacity" ]] || continue
         type="$(<"$supply/type")"
         status="$(<"$supply/status")"
         capacity="$(<"$supply/capacity")"
         [[ "$type" == "Battery" && "$status" == "Discharging" && "$capacity" =~ ^[0-9]+$ ]] || continue
 
-        if [[ -z "$lowest" || "$capacity" -lt "$lowest" ]]; then
+        if [[ -z "$lowest" ]] || (( capacity < lowest )); then
             lowest="$capacity"
         fi
     done
@@ -29,57 +96,378 @@ discharging_capacity() {
     printf '%s\n' "$lowest"
 }
 
-should_alert() {
-    local capacity="$1"
-    [[ "$capacity" =~ ^[0-9]+$ ]] && (( capacity <= 10 && capacity > 5 ))
-}
-
 session_is_locked() {
     pgrep -x swaylock >/dev/null 2>&1
 }
 
-play_warning() {
-    [[ -r "$SOUND_FILE" ]] || return 0
-    command -v pw-play >/dev/null 2>&1 || return 0
-    pw-play "$SOUND_FILE" >/dev/null 2>&1 &
+keep_awake_active() {
+    systemd-inhibit --list --no-legend 2>/dev/null | grep -q 'swayfx-keep-awake'
 }
 
-watch() {
-    local capacity last_capacity
+can_hibernate() {
+    if (( DRY_RUN )); then return 0; fi
+    [[ "$(busctl call org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager CanHibernate 2>/dev/null)" == 's "yes"' ]]
+}
 
-    # Seed the current value so starting or restarting the watcher is silent.
-    last_capacity="$(discharging_capacity || true)"
+critical_verb() {
+    if can_hibernate; then printf 'hibernará'; else printf 'se apagará'; fi
+}
 
-    while true; do
-        sleep "$WATCH_INTERVAL"
-        capacity="$(discharging_capacity || true)"
+# Spanish wording for a duration: "2 minutos", "1 minuto y 30 segundos", "30 segundos".
+format_duration() {
+    local total="$1" minutes seconds text=""
 
-        if [[ ! "$capacity" =~ ^[0-9]+$ ]]; then
-            last_capacity=""
-            continue
-        fi
+    minutes=$(( total / 60 ))
+    seconds=$(( total % 60 ))
+    if (( minutes > 0 )); then
+        text="$minutes minuto"
+        if (( minutes != 1 )); then text+="s"; fi
+    fi
+    if (( seconds > 0 || minutes == 0 )); then
+        if [[ -n "$text" ]]; then text+=" y "; fi
+        text+="$seconds segundo"
+        if (( seconds != 1 )); then text+="s"; fi
+    fi
+    printf '%s' "$text"
+}
 
-        if [[ "$last_capacity" =~ ^[0-9]+$ ]] && (( capacity < last_capacity )) && \
-            should_alert "$capacity" && ! session_is_locked; then
-            play_warning
-        fi
+# Run a command in the background and wait, so TERM is handled immediately.
+wait_child() {
+    "$@" >/dev/null 2>&1 &
+    CHILD_PID=$!
+    wait "$CHILD_PID" || true
+    CHILD_PID=""
+}
 
-        last_capacity="$capacity"
+pause() {
+    wait_child sleep "$1"
+}
+
+play() {
+    if (( DRY_RUN )); then printf 'PLAY %s\n' "${1##*/}"; return 0; fi
+    [[ -r "$1" ]] || return 0
+    command -v pw-play >/dev/null 2>&1 || return 0
+    wait_child timeout 15 pw-play "$1"
+}
+
+warning_pattern() {
+    local i
+
+    for (( i = 0; i < WARNING_REPEAT; i++ )); do
+        timeout 5 pw-play "$WARNING_SOUND" >/dev/null 2>&1 || true
+        sleep 0.25
     done
 }
 
+play_warning() {
+    if (( DRY_RUN )); then printf 'PLAY %s x%s\n' "${WARNING_SOUND##*/}" "$WARNING_REPEAT"; return 0; fi
+    [[ -r "$WARNING_SOUND" ]] || return 0
+    command -v pw-play >/dev/null 2>&1 || return 0
+    warning_pattern &
+}
+
+# Play the alarm once in its own process group so it can be stopped at once.
+# The volume is raised for the clip and restored by reap_alarm() afterwards.
+play_alarm() {
+    stop_alarm
+    raise_alarm_volume
+    if (( DRY_RUN )); then printf 'ALARM play %s\n' "${ALARM_SOUND##*/}"; return 0; fi
+    [[ -r "$ALARM_SOUND" ]] || return 0
+    command -v pw-play >/dev/null 2>&1 || return 0
+    setsid timeout 15 pw-play "$ALARM_SOUND" >/dev/null 2>&1 &
+    ALARM_PID=$!
+}
+
+stop_alarm() {
+    [[ -n "$ALARM_PID" ]] || return 0
+    kill -TERM -- "-$ALARM_PID" 2>/dev/null || kill -TERM "$ALARM_PID" 2>/dev/null || true
+    ALARM_PID=""
+}
+
+# Restore the volume once the current alarm clip has finished playing.
+reap_alarm() {
+    if [[ -n "$ALARM_PID" ]] && kill -0 "$ALARM_PID" 2>/dev/null; then return 0; fi
+    ALARM_PID=""
+    restore_alarm_volume
+}
+
+# notify URGENCY TIMEOUT_MS TITLE BODY - reuses one notification slot.
+notify() {
+    local id
+    local -a args=(-a "Batería" -u "$1" -t "$2" -p)
+
+    ALERTED=1
+    if (( DRY_RUN )); then printf 'NOTIFY %s | %s | %s\n' "$1" "$3" "$4"; return 0; fi
+    command -v notify-send >/dev/null 2>&1 || return 0
+    if [[ -n "$NOTIFY_ID" ]]; then args+=(-r "$NOTIFY_ID"); fi
+    id="$(notify-send "${args[@]}" -- "$3" "$4" 2>/dev/null)" || return 0
+    if [[ "$id" =~ ^[0-9]+$ ]]; then NOTIFY_ID="$id"; fi
+}
+
+headphones_active() {
+    local sink port
+
+    sink="$(pactl get-default-sink 2>/dev/null)" || return 1
+    if [[ "$sink" == bluez_output.* ]]; then return 0; fi
+    port="$(pactl --format=json list sinks 2>/dev/null |
+        jq -r --arg sink "$sink" '.[] | select(.name == $sink) | .active_port // ""' 2>/dev/null)" || return 1
+    [[ "$port" == *headphone* || "$port" == *headset* ]]
+}
+
+raise_alarm_volume() {
+    local line volume
+
+    # Keep the original level saved if an earlier clip already raised it.
+    [[ -z "$SAVED_VOLUME" ]] || return 0
+    if (( DRY_RUN )); then SAVED_VOLUME=dry; printf 'VOLUME raise\n'; return 0; fi
+    command -v wpctl >/dev/null 2>&1 || return 0
+    # LC_ALL=C keeps "0.70" a decimal number under comma locales such as es_PE.
+    line="$(LC_ALL=C wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)" || return 0
+    volume="$(awk '{ print $2 }' <<< "$line")"
+    [[ "$volume" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
+
+    SAVED_VOLUME="$volume"
+    SAVED_MUTED=0
+    if [[ "$line" == *MUTED* ]]; then SAVED_MUTED=1; fi
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 2>/dev/null || true
+    if ! headphones_active &&
+        LC_ALL=C awk -v v="$volume" -v min="$ALARM_MIN_VOLUME" 'BEGIN { exit !(v < min) }'; then
+        LC_ALL=C wpctl set-volume @DEFAULT_AUDIO_SINK@ "$ALARM_MIN_VOLUME" 2>/dev/null || true
+    fi
+}
+
+restore_alarm_volume() {
+    [[ -n "$SAVED_VOLUME" ]] || return 0
+    if (( DRY_RUN )); then SAVED_VOLUME=""; printf 'VOLUME restore\n'; return 0; fi
+    LC_ALL=C wpctl set-volume @DEFAULT_AUDIO_SINK@ "$SAVED_VOLUME" 2>/dev/null || true
+    if (( SAVED_MUTED )); then wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 2>/dev/null || true; fi
+    SAVED_VOLUME=""
+}
+
+cleanup() {
+    if [[ -n "$CHILD_PID" ]]; then kill "$CHILD_PID" 2>/dev/null || true; fi
+    stop_alarm
+    restore_alarm_volume
+}
+
+charger_connected() {
+    log "charger connected; pending low-battery action cancelled"
+    notify normal 4000 "Cargador conectado" "Se canceló la acción por batería baja."
+    ALERTED=0
+    CYCLE_RESET=1
+}
+
+do_sleep() {
+    if (( DRY_RUN )); then printf 'ACTION sleep\n'; return 0; fi
+    systemctl sleep 2>/dev/null || systemctl suspend || log "could not suspend the system"
+}
+
+critical_action() {
+    CRITICAL_AT=$EPOCHSECONDS
+    if can_hibernate; then
+        notify normal 4000 "Batería crítica" "Hibernando el equipo…"
+        log "hibernating at critical battery level"
+        if (( DRY_RUN )); then printf 'ACTION hibernate\n'; return 0; fi
+        systemctl hibernate && return 0
+        log "hibernation failed; powering off instead"
+    fi
+    notify normal 4000 "Batería crítica" "Apagando el equipo…"
+    log "powering off at critical battery level"
+    if (( DRY_RUN )); then printf 'ACTION poweroff\n'; return 0; fi
+    systemctl poweroff || log "could not power off the system"
+}
+
+# countdown SECONDS quiet|loud TITLE BODY ({t} is replaced by the time left).
+# Returns 0 when the time ran out while discharging, 1 when the charger was
+# connected, and 2 when the system slept in the meantime.
+countdown() {
+    local total="$1" mode="$2" title="$3" body="$4"
+    local start=$EPOCHSECONDS prev=$EPOCHSECONDS now remaining shown=-1 late_warned=0 waited=0
+    local loud_mode=0 poll=1 plays=0
+
+    if [[ "$mode" == loud ]]; then loud_mode=1; poll=0.5; fi
+    while true; do
+        now=$EPOCHSECONDS
+        discharging_capacity >/dev/null || return 1
+        # Sleeping stops this loop; a gap beyond the planned wait means it slept.
+        if (( now - prev > waited + RESUME_GAP )); then WOKE=1; return 2; fi
+        prev=$now
+        remaining=$(( total - (now - start) ))
+        (( remaining > 0 )) || return 0
+
+        # ALARM_PLAYS clips spread evenly: at the start, then every total/ALARM_PLAYS s.
+        if (( loud_mode )); then
+            if (( plays < ALARM_PLAYS && now - start >= plays * total / ALARM_PLAYS )); then
+                play_alarm
+                plays=$(( plays + 1 ))
+            fi
+            reap_alarm
+        fi
+
+        # Refresh the countdown text every 5 s (alarm) or 30 s (quiet).
+        if (( shown < 0 || shown - remaining >= (loud_mode ? 5 : 30) )); then
+            notify critical 0 "$title" "${body//\{t\}/$(format_duration "$remaining")}"
+            shown=$remaining
+        fi
+        if (( ! loud_mode && remaining <= 30 && ! late_warned )); then
+            play_warning
+            late_warned=1
+        fi
+
+        # Short polls keep the charger check fast; the alarm plays on its own.
+        waited=1
+        pause "$poll"
+    done
+}
+
+warn_level() {
+    local capacity="$1"
+
+    notify critical 0 "Batería al ${capacity}%" \
+        "Conecta el cargador, al ${CRITICAL_LEVEL}% el equipo $(critical_verb)."
+    if ! session_is_locked; then play_warning; fi
+}
+
+sleep_stage() {
+    local capacity="$1" rc=0
+
+    if keep_awake_active; then
+        log "battery at ${capacity}%: awake mode is active, not sleeping"
+        notify critical 0 "Batería al ${capacity}%" \
+            "Modo activo habilitado: al ${CRITICAL_LEVEL}% el equipo $(critical_verb)."
+        play_warning
+        return 0
+    fi
+
+    log "battery at ${capacity}%: sleeping in ${SLEEP_DELAY}s unless the charger is connected"
+    play_warning
+    countdown "$SLEEP_DELAY" quiet "Batería al ${capacity}%" \
+        "El equipo se suspenderá en {t}, conecta el cargador para cancelar." || rc=$?
+    case "$rc" in
+        0)
+            notify normal 4000 "Batería baja" "Suspendiendo el equipo…"
+            log "sleeping after the low-battery countdown"
+            do_sleep
+            ;;
+        1) charger_connected ;;
+        2) log "the system slept during the low-battery countdown" ;;
+    esac
+}
+
+critical_stage() {
+    local capacity="$1" woke="$2" delay="$CRITICAL_DELAY" verb rc=0
+
+    if (( woke )); then delay="$WAKE_DELAY"; fi
+    verb="$(critical_verb)"
+    log "battery critical at ${capacity}%: acting in ${delay}s unless the charger is connected"
+    countdown "$delay" loud "Batería crítica: ${capacity}%" \
+        "Conecta el cargador, el equipo ${verb} en {t}." || rc=$?
+    stop_alarm
+    restore_alarm_volume
+    case "$rc" in
+        0) critical_action ;;
+        1) charger_connected ;;
+        2) log "the system slept during the critical countdown" ;;
+    esac
+}
+
+watch() {
+    local capacity last="" prev=$EPOCHSECONDS now woke slept=0
+
+    trap cleanup EXIT
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+
+    while true; do
+        now=$EPOCHSECONDS
+        woke=$WOKE
+        if (( now - prev > WATCH_INTERVAL + RESUME_GAP )); then woke=1; fi
+        WOKE=0
+
+        if ! capacity="$(discharging_capacity)"; then
+            # Charging, full or no battery: start a new discharge cycle.
+            if (( ALERTED )); then
+                notify normal 4000 "Cargador conectado" "La batería se está cargando."
+                ALERTED=0
+            fi
+            capacity=""
+            slept=0
+            CRITICAL_AT=0
+        elif (( capacity <= CRITICAL_LEVEL )); then
+            if (( woke )) || [[ -z "$last" ]] || (( last > CRITICAL_LEVEL )); then
+                critical_stage "$capacity" "$woke"
+            elif (( CRITICAL_AT > 0 && now - CRITICAL_AT > CRITICAL_RETRY )); then
+                log "still discharging at ${capacity}% after the critical action; powering off"
+                notify critical 0 "Batería crítica: ${capacity}%" "La acción anterior no se completó. Apagando el equipo…"
+                CRITICAL_AT=$now
+                if (( DRY_RUN )); then printf 'ACTION poweroff\n'; else systemctl poweroff || true; fi
+            fi
+        elif (( capacity <= SLEEP_LEVEL )); then
+            if [[ -z "$last" ]]; then
+                # First reading of this discharge (login or charger unplugged).
+                warn_level "$capacity"
+            elif (( last > SLEEP_LEVEL && ! slept )); then
+                slept=1
+                sleep_stage "$capacity"
+            elif (( capacity < last )); then
+                warn_level "$capacity"
+            fi
+        fi
+
+        if (( CYCLE_RESET )); then
+            CYCLE_RESET=0
+            capacity=""
+            slept=0
+            CRITICAL_AT=0
+        fi
+        last="$capacity"
+        prev=$EPOCHSECONDS
+        pause "$WATCH_INTERVAL"
+    done
+}
+
+preview() {
+    printf 'Aviso del 10 %% al 6 %%: %s (x%s)\n' "$WARNING_SOUND" "$WARNING_REPEAT"
+    warning_pattern
+    sleep 1
+    printf 'Alarma del 5 %% o menos: %s\n' "$ALARM_SOUND"
+    play "$ALARM_SOUND"
+}
+
 self_test() {
-    should_alert 10
-    should_alert 6
-    ! should_alert 5
-    ! should_alert 11
+    local dir
+
+    [[ "$(format_duration 120)" == "2 minutos" ]]
+    [[ "$(format_duration 90)" == "1 minuto y 30 segundos" ]]
+    [[ "$(format_duration 60)" == "1 minuto" ]]
+    [[ "$(format_duration 30)" == "30 segundos" ]]
+    [[ "$(format_duration 1)" == "1 segundo" ]]
+    (( SLEEP_LEVEL > CRITICAL_LEVEL ))
+
+    dir="$(mktemp -d)"
+    mkdir -p "$dir/BAT0" "$dir/AC0"
+    printf 'Battery\n' > "$dir/BAT0/type"
+    printf 'Mains\n' > "$dir/AC0/type"
+    printf '9\n' > "$dir/BAT0/capacity"
+    printf 'Discharging\n' > "$dir/BAT0/status"
+    printf '0\n' > "$dir/AC0/online"
+    [[ "$(POWER_SUPPLY_DIR="$dir" discharging_capacity)" == 9 ]] || { rm -rf "$dir"; return 1; }
+    # The adapter's online flag wins while the battery still reports Discharging.
+    printf '1\n' > "$dir/AC0/online"
+    if POWER_SUPPLY_DIR="$dir" discharging_capacity >/dev/null; then rm -rf "$dir"; return 1; fi
+    printf '0\n' > "$dir/AC0/online"
+    printf 'Charging\n' > "$dir/BAT0/status"
+    if POWER_SUPPLY_DIR="$dir" discharging_capacity >/dev/null; then rm -rf "$dir"; return 1; fi
+    rm -rf "$dir"
 }
 
 case "${1:---watch}" in
     --watch) watch ;;
     --self-test) self_test ;;
+    --preview) preview ;;
     *)
-        printf 'usage: swayfx-battery-alert [--watch|--self-test]\n' >&2
+        printf 'usage: swayfx-battery-alert [--watch|--self-test|--preview]\n' >&2
         exit 2
         ;;
 esac

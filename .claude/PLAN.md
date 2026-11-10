@@ -356,7 +356,7 @@ optional firewall, and ASUS power management.
 
 ```bash
 sudo pacman -S --needed --noconfirm \
-  wl-clipboard cliphist \
+  wl-clipboard cliphist wtype glow \
   grim slurp satty \
   brightnessctl gammastep \
   wdisplays pavucontrol playerctl \
@@ -551,8 +551,9 @@ fc-match 'Inter'                    | grep -qi 'Inter'        || exit 1
 ### Stage 09 — `09-lock-power.sh`
 
 **What.** Lock screen with effects, idle daemon already provided by
-stage 06, power menu, physical power-key policy, UPower 5% suspend policy,
-zram, and zram-focused sysctl tuning.
+stage 06, power menu, physical power-key and lid policies, UPower 3%
+last-resort hibernate policy enabled at boot, hibernation support (16 GiB swap file plus
+the mkinitcpio `resume` hook), zram, and zram-focused sysctl tuning.
 
 ```bash
 sudo pacman -S --needed --noconfirm zram-generator
@@ -562,16 +563,73 @@ paru -S --needed --noconfirm swaylock-effects wlogout
 sudo install -m 0644 "$ROOT/system/zram-generator.conf" /etc/systemd/zram-generator.conf
 sudo install -Dm 0644 "$ROOT/system/sysctl.d/99-swayfx-zram.conf" /etc/sysctl.d/99-swayfx-zram.conf
 sudo install -Dm 0644 "$ROOT/system/systemd/logind.conf.d/10-swayfx-power-key.conf" /etc/systemd/logind.conf.d/10-swayfx-power-key.conf
+sudo install -Dm 0644 "$ROOT/system/systemd/logind.conf.d/20-swayfx-lid-sleep.conf" /etc/systemd/logind.conf.d/20-swayfx-lid-sleep.conf
 sudo install -Dm 0644 "$ROOT/system/UPower/UPower.conf.d/50-swayfx-battery.conf" /etc/UPower/UPower.conf.d/50-swayfx-battery.conf
+sudo install -Dm 0644 "$ROOT/system/tmpfiles.d/50-swayfx-hibernate.conf" /etc/tmpfiles.d/50-swayfx-hibernate.conf
+
+# Hibernation target (zram cannot hold a hibernation image).
+[ -e /swapfile ] || sudo mkswap -U clear --size 16G --file /swapfile
+swapon --show=NAME --noheadings | grep -qx /swapfile || sudo swapon /swapfile
+grep -qE '^/swapfile[[:space:]]+none[[:space:]]+swap' /etc/fstab ||
+    echo '/swapfile none swap defaults 0 0' | sudo tee -a /etc/fstab
+sudo install -Dm 0644 "$ROOT/system/mkinitcpio.conf.d/50-swayfx-resume.conf" /etc/mkinitcpio.conf.d/50-swayfx-resume.conf
+sudo mkinitcpio -P   # only when the drop-in changed or the UKI initrd lacks hooks/resume
+
 sudo systemctl daemon-reload
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/50-swayfx-hibernate.conf   # LZ4 now and on every boot
 sudo sysctl --load /etc/sysctl.d/99-swayfx-zram.conf
+# Only when zram-generator.conf changed: a busy zram0 cannot be reset (reboot instead).
 sudo systemctl restart systemd-zram-setup@zram0.service
+sudo systemctl enable upower.service
 sudo systemctl restart upower.service
 ```
 
-> Reboot or restart `systemd-logind.service` after installing the drop-in so
-> `HandlePowerKey=ignore` takes effect. The Sway config binds `XF86PowerOff`
-> to `~/.local/bin/swayfx-powermenu`.
+> Reboot or restart `systemd-logind.service` after installing the drop-ins so
+> `HandlePowerKey=ignore` and `HandleLidSwitch=sleep` take effect. The Sway
+> config binds `XF86PowerOff` to `~/.local/bin/swayfx-powermenu`.
+
+> Hibernation needs no `resume=` kernel parameter: on UEFI, systemd-sleep
+> stores the image location in the `HibernateLocation` EFI variable and the
+> `resume` hook runs `systemd-hibernate-resume`, which reads it. The swap file
+> keeps the kernel default (negative) priority so zram (priority 100) stays
+> the primary swap. Test once after installing: save work, run
+> `systemctl hibernate`, power on, and confirm the session is restored.
+
+> `swayfx-battery-alert` (Sway session) owns the user-facing policy: 10%
+> countdown to `systemctl sleep`, notifications, and the 5% alarm with a
+> 30-second countdown before hibernating. It cancels as soon as an AC adapter
+> reports `online=1`. UPower (enabled at boot) is only the last resort at 3%,
+> because two owners at 5% race: on 2026-11-09 UPower hibernated 15 s into
+> the session alarm. Both power off when hibernation is not available.
+
+`system/systemd/logind.conf.d/20-swayfx-lid-sleep.conf`:
+
+```ini
+[Login]
+HandleLidSwitch=sleep
+```
+
+`system/UPower/UPower.conf.d/50-swayfx-battery.conf`:
+
+```ini
+[UPower]
+UsePercentageForPolicy=true
+PercentageLow=20.0
+PercentageCritical=5.0
+PercentageAction=3.0
+CriticalPowerAction=Hibernate
+```
+
+`system/tmpfiles.d/50-swayfx-hibernate.conf` (LZ4 image compression; the
+image header records the algorithm, so resume is unaffected):
+
+```conf
+w /sys/module/hibernate/parameters/compressor - - - - lz4
+```
+
+`system/mkinitcpio.conf.d/50-swayfx-resume.conf` inserts `resume` after
+`filesystems` only for a busybox (`udev` hook) initramfs, giving
+`HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block filesystems resume fsck)`.
 
 `system/zram-generator.conf`:
 
@@ -598,7 +656,14 @@ zramctl | grep -q zram0                         || exit 1
 sysctl -n vm.swappiness | grep -qx 180          || exit 1
 sysctl -n vm.page-cluster | grep -qx 0          || exit 1
 grep -q '^HandlePowerKey=ignore$' /etc/systemd/logind.conf.d/10-swayfx-power-key.conf || exit 1
-grep -qx 'PercentageAction=5.0' /etc/UPower/UPower.conf.d/50-swayfx-battery.conf || exit 1
+grep -qx 'HandleLidSwitch=sleep' /etc/systemd/logind.conf.d/20-swayfx-lid-sleep.conf || exit 1
+grep -qx 'PercentageAction=3.0' /etc/UPower/UPower.conf.d/50-swayfx-battery.conf || exit 1
+grep -qx 'CriticalPowerAction=Hibernate' /etc/UPower/UPower.conf.d/50-swayfx-battery.conf || exit 1
+[ "$(systemctl is-enabled upower.service)" = enabled ] || exit 1
+swapon --show=NAME --noheadings | grep -qx /swapfile || exit 1
+grep -qx lz4 /sys/module/hibernate/parameters/compressor || exit 1
+busctl call org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager CanHibernate | grep -qx 's "yes"' || exit 1
 ```
 
 ---

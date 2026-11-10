@@ -50,6 +50,8 @@ containing `wlr/taskbar` icons plus the scratchpad counter when needed.
 - AC: ASUS `Balanced` / EPP `BalancePower`, CPU capped at 3.4 GHz.
 - Battery: ASUS `Quiet` / EPP `Power`, CPU capped at 2.0 GHz.
 - Boost is enabled on AC and disabled on battery; `asusd` limits charging to 92%.
+- Low battery: 10% warns and sleeps after a 2-minute countdown, 9–6% notify,
+  5% raises an alarm and hibernates. Connecting the charger cancels pending actions.
 
 ## How it gets installed
 

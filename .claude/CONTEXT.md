@@ -5,7 +5,7 @@
 > **this file wins**. If anything is ambiguous, leave a `TODO:` and explain why
 > instead of guessing.
 >
-> Last reviewed: 2026-08-26.
+> Last reviewed: 2026-11-07.
 
 ---
 
@@ -202,9 +202,10 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **Shell**: zsh + starship + plugins (`zsh-completions`,
   `zsh-syntax-highlighting`, `zsh-autosuggestions`). Installed **first**.
 - **Terminal**: Ghostty.
-- **Terminal font**: FiraCode Nerd Font Mono 12. The Nerd Font variant is
+- **Terminal font**: FiraCode Nerd Font Mono 14. The Nerd Font variant is
   required so Starship's folder/git icons render correctly. Waybar keeps
-  JetBrainsMono Nerd Font for compact status icons.
+  JetBrainsMono Nerd Font for compact status icons. Fuzzel uses
+  FiraCode Nerd Font 11 (non-Mono, so icons keep full width).
 - **Fallback fonts**: `noto-fonts`, `noto-fonts-cjk`, and `noto-fonts-emoji`
   provide multilingual, CJK, and emoji coverage in stage 08.
 - **Launcher**: fuzzel.
@@ -214,7 +215,9 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **Window IPC helpers**: `python-i3ipc` for floating placement, stable
   workspace-root tabbing, maximize state, and border policy.
 - **Lock**: `swaylock-effects` (AUR).
-- **Idle**: `swayidle`.
+- **Idle**: `swayidle`. Idle sleep, the lid switch, and the power menu use
+  logind's `sleep` action: `suspend-then-hibernate` when hibernation is
+  available, plain suspend otherwise.
 - **Temporary awake mode**: the `awake` alias pauses `swayidle` and inhibits
   lid-triggered suspension until Ctrl+C. While active, closing the lid powers
   off only active internal panels; opening it powers them back on. Sway switch
@@ -249,10 +252,28 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   `Power`. A project systemd/udev helper separately owns CPU boost, frequency
   ceilings, USB autosuspend, and Bluetooth: AC uses 3.4 GHz with boost
   enabled; battery uses 2.0 GHz with boost disabled. No TDP tuning is used.
-- **Battery safety**: `asusd` limits charging to 92%. UPower suspends at 5%
-  through a local drop-in. While
-  discharging, `swayfx-battery-alert` plays the Freedesktop warning sound once
-  at each percentage transition from 10% through 6%, unless `swaylock` is active.
+- **Battery safety**: `asusd` limits charging to 92%. While discharging,
+  `swayfx-battery-alert` (Sway session) shows a critical notification with a
+  discreet double bell (`bell.oga`) when the capacity drops to 10%, then sleeps after a 2-minute
+  countdown unless the charger is connected or `awake` mode is active. Each
+  further drop through 6% notifies again (the sound is skipped while locked).
+  At 5% the alarm plays twice (at the start and halfway) and the system
+  hibernates after a 30 s countdown; waking up at 5% or less gives 60 s with
+  the same two alarms. An AC adapter reporting `online=1` cancels any countdown
+  within a second. While each alarm clip plays, the output is unmuted and
+  speakers are raised to at least 70% (headphones are only unmuted), then the
+  previous volume is restored.
+  UPower is enabled at boot as the last resort only: it hibernates at 3%
+  through a local drop-in, below the session's 5% step, so the two never race
+  (they did on 2026-11-09 when both used 5%). If hibernation is unavailable,
+  both power off instead.
+- **Hibernation**: a 16 GiB `/swapfile` (zram cannot hold a hibernation
+  image) plus the mkinitcpio `resume` hook. systemd stores the image location
+  in the `HibernateLocation` EFI variable, so no `resume=` kernel parameter
+  is needed. A `tmpfiles.d` entry sets the image compressor to LZ4 at boot
+  (default LZO): it decompresses much faster, shortening the CPU burst and
+  fan noise on hibernate/resume. The image header records the algorithm, so
+  restoring never depends on this setting (LZ4 is built into the kernel).
 - **Display refresh policy**: `swayfx-refresh-rate` runs inside the Sway
   session and switches only between native modes advertised by the panel.
   Sway reload also runs a delayed one-shot reconciliation because output
@@ -270,7 +291,27 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **ASUS-specific**: `asusctl` (AUR) is required for Fn keys, ASUS
   profile/EPP switching, and the 92% battery charge limit.
   `supergfxctl` does not apply (7730U is iGPU-only).
-- **Clipboard**: `wl-clipboard` + `cliphist`.
+- **Clipboard**: `wl-clipboard` + `cliphist` + `wtype`. Watchers pipe through
+  `swayfx-cliphist-store`, which skips copies with fewer than 2 non-blank
+  characters and browser `<meta http-equiv>` image stubs, and caps history at
+  500 items. Ghostty keeps `copy-on-select = clipboard` and herdr keeps its
+  defaults, so terminal copy behavior is unchanged.
+  `swayfx-cliphist-menu` (fuzzel, `$mod+Ctrl+v`) shows pins first
+  (`~/.local/share/swayfx-clipboard/pins/`, never trimmed), text and image
+  thumbnails, and pastes on Enter via `wtype` (Ctrl+Shift+V for text in
+  Ghostty, Ctrl+V elsewhere). Alt+1 pins/unpins, Alt+2 deletes, Alt+3 names
+  a pin (stored in the file name: `<timestamp>__<name>.<ext>`), Alt+0 wipes
+  history after confirmation and keeps pins.
+  `swayfx-cliphist-menu images` (`$mod+Ctrl+Shift+v`) lists only images as
+  two large unlabeled previews per page.
+- **Text editor launch**: `swayfx-text-editor` (launcher + `$mod+Shift+t`).
+  No window: plain launch so the saved session (tabs + drafts) is restored.
+  Window exists: focus it, then Ctrl+T for a blank tab; the key is sent only
+  after Sway reports the editor focused. Never use `--new-window`: it skips
+  session restore.
+- **Markdown preview**: `glow` in Ghostty via the `Vista previa Markdown`
+  desktop entry (Open With for `.md`). It does not render Mermaid diagrams or
+  images; use a Brave Markdown extension for those.
 - **Screenshots**: `grim` + `slurp` + `satty` (official repo).
 - **Brightness**: `brightnessctl`.
 - **Blue-light filter**: `gammastep`.
@@ -309,7 +350,8 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   after setting their own rules.
 - **zram**: `zram-generator`, 4 GB, zstd, priority 100, with
   `vm.swappiness=180` and `vm.page-cluster=0` for compressed-RAM swap
-  under Docker/container pressure.
+  under Docker/container pressure. The hibernation `/swapfile` keeps the
+  kernel default lower priority, so zram stays the primary swap.
 - **Fingerprint reader (optional, experimental)**: the ASUS internal
   reader is `04f3:0c90 ELAN:ARM-M4`. It is not handled by Arch's
   official `libfprint` package at the time of this review. The working
@@ -352,7 +394,7 @@ scripts/install/
     ├── 06-utils.sh             # clipboard, screenshots, NM/BT, Tailscale, ASUS power
     ├── 07-apps.sh              # GUI apps + TUI utilities + archive backends
     ├── 08-theming.sh           # GTK/Qt dark, fonts, cursor, icons
-    ├── 09-lock-power.sh        # swayidle, swaylock-effects, wlogout, UPower, zram
+    ├── 09-lock-power.sh        # swaylock-effects, wlogout, UPower, zram, hibernation
     └── 10-final.sh             # stow everything + run final checklist
 ```
 
@@ -568,8 +610,15 @@ Grouped so a failure points to the responsible stage.
       are enabled.
 - [ ] Every battery `charge_control_end_threshold` is `92`.
 - [ ] `/etc/UPower/UPower.conf.d/50-swayfx-battery.conf` sets
-      `PercentageAction=5.0`; while discharging and unlocked, a warning sound
-      plays once as the capacity enters 10%, 9%, 8%, 7%, and 6%.
+      `PercentageAction=3.0` and `CriticalPowerAction=Hibernate`;
+      `systemctl is-enabled upower` → `enabled`.
+- [ ] `swapon --show` lists `/swapfile`; logind `CanHibernate` reports `yes`;
+      `systemctl hibernate` restores the session after power-on.
+- [ ] `/etc/systemd/logind.conf.d/20-swayfx-lid-sleep.conf` sets
+      `HandleLidSwitch=sleep`.
+- [ ] While discharging, 10% shows a 2-minute countdown before sleep, each
+      drop through 6% notifies, and 5% raises an alarm before hibernating;
+      connecting the charger cancels the pending action.
 - [ ] `swaymsg -t get_outputs` shows the internal panel at ~60 Hz on AC
       and ~48 Hz on battery, using modes listed under that output.
 - [ ] `notify-send "test" "ok"` displays a notification.

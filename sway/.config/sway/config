@@ -1,7 +1,7 @@
 # SwayFX desktop config.
 #
 # Verified against: https://github.com/WillPower3309/swayfx, sway(5)
-# Reviewed: 2026-11-07
+# Reviewed: 2026-12-14
 
 set $mod Mod4
 set $term ghostty
@@ -49,8 +49,8 @@ smart_gaps on
 corner_radius 10
 # DEVIATION: native Sway cannot add real per-tab margins or inner corner
 # radii. Adjacent 2px title borders provide a 4px seam inside the tab strip.
-titlebar_border_thickness 4
-titlebar_padding 8 6
+titlebar_border_thickness 2
+titlebar_padding 4 3
 title_align center
 titlebar_separator enable
 show_marks no
@@ -126,7 +126,8 @@ exec_always systemctl --user start sway-session.target
 exec /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
 exec mako
 exec nm-applet --indicator
-exec blueman-applet
+# Start with Bluetooth off even on AC; preserve manual changes on reload.
+exec sh -c 'rfkill block bluetooth; exec blueman-applet'
 exec wl-paste --type text --watch ~/.local/bin/swayfx-cliphist-store text
 exec wl-paste --type image --watch ~/.local/bin/swayfx-cliphist-store image
 exec gammastep
@@ -141,7 +142,9 @@ exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-battery-alert -
 # Idle and lock: 10 min lock, 14 min screen off, 17 min sleep.
 # `systemctl sleep` uses suspend-then-hibernate when hibernation is available.
 # `lock` answers loginctl lock-session; before-sleep re-locks defensively.
-exec swayidle -w timeout 600 'swaylock -f' timeout 840 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' timeout 1020 'systemctl sleep' before-sleep 'swaylock -f' lock 'swaylock -f'
+# Keep the lock listener independent of timers paused by awake.
+exec swayidle -w before-sleep 'swaylock -f' lock 'swaylock -f'
+exec swayidle -w timeout 600 'swaylock -f' timeout 840 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' timeout 1020 'systemctl sleep'
 
 # Awake keeps the laptop running with its internal panel powered off when shut.
 bindswitch --locked --reload lid:on exec ~/.local/bin/swayfx-keep-awake --lid-closed
@@ -176,7 +179,10 @@ bindsym $mod+m move scratchpad
 bindsym $mod+Shift+m scratchpad show
 
 # Focus.
-bindsym Mod1+Tab exec ~/.local/bin/swayfx-placement-daemon --focus-next
+# Notify the border daemon on release; Sway must handle the press to focus the workspace.
+bindsym --release --whole-window button1 nop desktop-focus
+# Alt+Tab toggles recent windows; Shift keeps stable backward cycling.
+bindsym Mod1+Tab exec ~/.local/bin/swayfx-placement-daemon --focus-back
 bindsym Mod1+Shift+Tab exec ~/.local/bin/swayfx-placement-daemon --focus-prev
 bindsym $mod+h focus left
 bindsym $mod+j focus down

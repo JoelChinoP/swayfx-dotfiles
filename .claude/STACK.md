@@ -148,7 +148,7 @@ zram-generator
 System tuning installed by the stage:
 
 ```
-/etc/systemd/zram-generator.conf       # 4 GB zram, zstd, priority 100
+/etc/systemd/zram-generator.conf       # half RAM, 8 GiB cap, zstd, priority 100
 /etc/sysctl.d/99-swayfx-zram.conf      # swappiness=180, page-cluster=0
 /etc/systemd/logind.conf.d/10-swayfx-power-key.conf
                                       # physical power key handled by Sway
@@ -295,14 +295,12 @@ Justifications for non-obvious choices. Update only with CONTEXT first.
 - **Firefox**: viable, but the user has no preference between the two
   and Brave handles VAAPI + Wayland with simpler flags than Chromium.
 - Standard `brave-bin` is removed when present. The old profile/cache and
-  `brave-flags.conf` are deleted only after confirmation, or automatically
-  when the installer runs with `--yes`.
-- Flags live in `scripts/.local/bin/swayfx-browser` instead of a Brave flags
-  file, so package wrapper changes do not affect the Wayland/VAAPI launch:
+  `brave-flags.conf` move to a private backup on confirmation. Keep launchers.
+- The package wrapper loads `brave-origin-flags.conf` for Libsecret and GL;
+  `scripts/.local/bin/swayfx-browser` supplies Wayland/VAAPI flags:
   ```
   --ozone-platform-hint=auto
   --enable-wayland-ime
-  --password-store=basic
   --force-dark-mode
   --ignore-gpu-blocklist
   --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks,WaylandWindowDecorations,WebUIDarkMode
@@ -352,12 +350,11 @@ Justifications for non-obvious choices. Update only with CONTEXT first.
   `system/pam.d/swaylock-fingerprint` for swaylock-effects. Do not edit
   `/etc/pam.d/system-auth` by default.
 
-### 3.12. ZRAM tuning: zstd + 4 GB + aggressive zram use
+### 3.12. ZRAM tuning: zstd + half of RAM + aggressive zram use
 
 - `zstd` keeps a good compression ratio without making the desktop feel
   CPU-bound.
-- 4 GB is enough headroom for Docker/container memory pressure on a
-  16 GB laptop without overcommitting the machine by default.
+- Half of RAM capped at 8 GiB gives Docker workloads extra headroom.
 - `vm.swappiness=180` makes the kernel prefer compressed in-RAM swap
   before heavier reclaim.
 - `vm.page-cluster=0` disables swap readahead, which is appropriate for

@@ -116,7 +116,9 @@ will start SwayFX automatically.
 Run `awake` in a terminal to pause idle locking, screen blanking, and suspension.
 Closing the lid powers off only the internal panel while applications keep
 running; opening it restores the panel. External monitors remain available.
-Manual locking still works. Press Ctrl+C to restore the normal idle policy.
+The separate `swayidle` listener still locks before sleep and on explicit lock
+requests. Press Ctrl+C to restore the normal idle policy. Start a fresh Sway
+session after upgrading from the combined idle/lock configuration.
 
 ## Remote OpenCode access
 
@@ -126,15 +128,14 @@ operator wrapper works around Tailscale issue #18294: it elevates only the
 manually requested first `tailscale up`, or repairs `operator=joel` if the
 profile was created with `login`.
 
-OpenCode itself is installed and secured by
-`/home/joel/git/opencode-dotfiles`, not by this repository. Before connecting,
+OpenCode itself is installed and secured by the separate `opencode-dotfiles`
+project. The wrapper reads the fixed loopback
+port from the deployed V2 `~/.config/opencode/service.json`. Before connecting,
 its health endpoint must return `2xx` without auth or `401` with Basic Auth:
 
 ```bash
-. ~/.config/opencode-dotfiles/defaults.env
-. ~/.config/opencode-dotfiles/dotfiles.env
-curl -s -o /dev/null -w '%{http_code}\n' \
-  "http://127.0.0.1:${OPENCODE_SERVE_PORT}/global/health"
+target="$(tailscale --opencode-url)" && \
+  curl --noproxy 127.0.0.1 -s -o /dev/null -w '%{http_code}\n' "$target/global/health"
 ```
 
 Then one command enables the complete remote surface:
@@ -187,10 +188,8 @@ On Android:
    only if a full local Linux environment is useful. Install its SSH client
    with `pkg install openssh`, then run `ssh joel@asus`.
 5. Inside the SSH session, enter the desired project and run `opencode`.
-   To reuse the persistent server, source the two files shown above and run
-   `opencode attach "http://127.0.0.1:${OPENCODE_SERVE_PORT}"`. If Basic Auth
-   is configured, export `OPENCODE_SERVER_PASSWORD`, add `--username opencode`,
-   and unset the variable afterward.
+   V2 discovers the shared local service automatically. Check its status
+   with `opencode service status`.
 
 ## Documentation
 
@@ -220,7 +219,8 @@ written and tested, the legacy files will be removed.
 | `Mod+f`                | Maximize/restore                    |
 | `Mod+Shift+f`          | Toggle fullscreen                   |
 | `Mod+w`                | Join/use tabbed workspace layout    |
-| `Alt+Tab` / `Alt+Shift+Tab` | Cycle current-workspace windows forward/backward |
+| `Alt+Tab`              | Toggle with the last-used window in this workspace |
+| `Alt+Shift+Tab`        | Cycle workspace windows backwards in creation order |
 | `Mod+Tab`              | Return to the previous workspace    |
 | `Ctrl+Mod+Left/Right`  | Previous/next workspace             |
 | `Mod+m` / `Mod+Shift+m`| Send to / show scratchpad           |
@@ -233,14 +233,66 @@ written and tested, the legacy files will be removed.
 | `Print` / `Mod+Print`  | Screenshot region / full            |
 | `Mod+Shift+Print`      | Screenshot region + crop/edit       |
 
-Window cycling includes inactive tabs and floating windows in stable creation
-order, wrapping within the current workspace. Hidden scratchpad windows are
-excluded. Sway exits an obstructing fullscreen window when focusing another one.
+Both window shortcuts include inactive tabs and floating windows in the current
+workspace, excluding hidden scratchpad windows. `Alt+Tab` uses focus history
+recorded by the placement daemon in hidden marks that survive reloads;
+unrecorded windows fall back to stable creation order. `Alt+Shift+Tab` cycles
+backwards in creation order and wraps. Sway exits an obstructing fullscreen
+window when focusing another one.
 
 Bottom-bar taskbar clicks: **left** = minimize/restore, **right** =
 maximize, **middle** = close. Hidden windows are summarized by a global
 scratchpad counter; hover lists their titles and clicking restores/cycles
 one from any workspace/output.
+
+## Ghostty clipboard workaround
+
+Reviewed: 2026-11-12. Ghostty 1.4.0 with GTK 4.24.1 on SwayFX can keep
+pasting old text even though `wl-paste` and clipboard history contain the
+latest copy. A native clipboard write followed by an application OSC 52
+write can trigger this GTK/Wayland ownership bug. See the
+[upstream report](https://github.com/ghostty-org/ghostty/discussions/14183)
+and [local reproduction notes](.claude/REFERENCES.md#32-ghostty-stale-clipboard-mitigation).
+
+The temporary mitigation in `ghostty/.config/ghostty/config` is:
+
+```ini
+clipboard-write = deny
+```
+
+It blocks application OSC 52 writes. Ghostty's own `Ctrl+Shift+C/V`,
+copy-on-select, and OpenCode's local native clipboard remain available.
+Applications that copy **only** through OSC 52, including some SSH, tmux,
+and editor setups, cannot copy to the system clipboard with this setting.
+
+### Apply and test
+
+1. Reload Ghostty with **Ctrl+Shift+,**. The deployed config is a Stow
+   symlink, so editing the repository file requires no re-stow.
+2. In Brave's address bar, type `CLIP-A` without pressing Enter, select it,
+   and copy with `Ctrl+C`. Paste into OpenCode with `Ctrl+Shift+V`.
+3. Select/copy some text inside OpenCode, then copy `CLIP-B` from Brave.
+   Both `Ctrl+Shift+V` and OpenCode's `Ctrl+V` should now paste `CLIP-B`.
+   Repeat with different text after using the terminal normally.
+4. Check native terminal copying too: hold Shift while dragging over text
+   in Ghostty, press `Ctrl+Shift+C`, and paste into Brave with `Ctrl+V`.
+
+Reloading prevents this trigger but may not clear an already-stuck GTK
+clipboard. In that case, open a fresh process with
+`ghostty --gtk-single-instance=false` and repeat the test there.
+
+### Undo or compare with the previous behavior
+
+- **Permanent rollback:** change the same line to `clipboard-write = allow`
+  and reload with **Ctrl+Shift+,**. Removing the line also restores the
+  upstream default (`allow`).
+- **One-window opt-out:** run
+  `ghostty --gtk-single-instance=false --clipboard-write=allow`.
+  This tests the previous behavior without editing the saved configuration.
+  Close that test window to discard the override.
+
+Keep the mitigation until the sequence above works reliably with `allow`
+after an upstream fix. The test window may reproduce the original bug.
 
 ## License
 

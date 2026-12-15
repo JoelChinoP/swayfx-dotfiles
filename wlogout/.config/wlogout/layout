@@ -5,10 +5,10 @@
   "keybind": "l",
 }
 {
-  "label": "logout",
-  "action": "swaymsg exit",
-  "text": "SALIR",
-  "keybind": "e",
+  "label": "suspend",
+  "action": "systemctl sleep",
+  "text": "SUSPENDER",
+  "keybind": "s",
 }
 {
   "label": "reboot",

@@ -117,7 +117,7 @@ if ! confirm "Proceed?"; then
 fi
 
 # ── Execute ───────────────────────────────────────────────────────────
-mkdir -p "$STATE_DIR"
+run mkdir -p "$(dirname "$LOG_FILE")" "$STATE_DIR" "$BACKUP_DIR"
 
 for s in "${to_run[@]}"; do
     num="${s%%-*}"

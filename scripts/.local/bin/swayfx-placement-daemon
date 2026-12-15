@@ -2,7 +2,7 @@
 """SwayFX window placement, focus, layout, and border policy daemon."""
 
 # Verified against: https://github.com/altdesktop/i3ipc-python, sway-ipc(7)
-# Reviewed: 2026-11-05
+# Reviewed: 2026-11-23
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ MAXIMIZE_MARK_PREFIX = "_swayfx_maximize_"
 RESTORE_MARK_PREFIX = "_swayfx_restore_"
 NO_AUTOSPLIT_MARK_PREFIX = "_swayfx_no_autosplit_"
 NO_PLACE_MARK = "_swayfx_no_place"
+FOCUS_MARK_PREFIX = "_swayfx_focus_"
 
 # Anything at or below this size is treated as a dialog/confirmation
 # popup: sway already centers it (over its parent for transient
@@ -61,6 +62,7 @@ class CascadeState:
     def __init__(self) -> None:
         self.index = 0
         self.formatted_titles = {}
+        self.desktop_focused = None
 
 
 state = CascadeState()
@@ -307,7 +309,33 @@ def visible_workspace_windows(ws) -> list:
     ]
 
 
-def focus_workspace_window(conn, direction: int) -> int:
+def focus_marks(con) -> list[str]:
+    prefix = f"{FOCUS_MARK_PREFIX}{con.id}_"
+    return [
+        mark
+        for mark in (getattr(con, "marks", None) or [])
+        if mark.startswith(prefix) and mark[len(prefix):].isdecimal()
+    ]
+
+
+def record_focus(con) -> None:
+    if con is None or not is_window(con) or has_mark(con, NO_PLACE_MARK):
+        return
+    # Hidden marks share history with one-shot helpers and survive daemon reloads.
+    commands = [f"unmark {mark}" for mark in focus_marks(con)]
+    commands.append(f"mark --add {FOCUS_MARK_PREFIX}{con.id}_{time.monotonic_ns()}")
+    for reply in con.command(", ".join(commands)):
+        if not reply.success:
+            print(f"swayfx-placement-daemon: {reply.error}", file=sys.stderr)
+
+
+def last_focus_time(con) -> int:
+    return max(
+        (int(mark.rsplit("_", 1)[1]) for mark in focus_marks(con)), default=0
+    )
+
+
+def focus_workspace_window(conn, direction: Optional[int] = None) -> int:
     focused = conn.get_tree().find_focused()
     if focused is None:
         return 0
@@ -319,11 +347,16 @@ def focus_workspace_window(conn, direction: int) -> int:
     windows = sorted(visible_workspace_windows(ws), key=lambda con: con.id)
     if not windows:
         return 0
-    index = next(
-        (i for i, con in enumerate(windows) if con.id == focused.id),
-        -1 if direction > 0 else 0,
-    )
-    target = windows[(index + direction) % len(windows)]
+    if direction is None:
+        # shortcut: pre-daemon history is unknown, use creation order until recorded.
+        windows.sort(key=last_focus_time, reverse=True)
+        target = next((con for con in windows if con.id != focused.id), focused)
+    else:
+        index = next(
+            (i for i, con in enumerate(windows) if con.id == focused.id),
+            -1 if direction > 0 else 0,
+        )
+        target = windows[(index + direction) % len(windows)]
     if target.id == focused.id:
         return 0
     for reply in target.command("focus"):
@@ -353,9 +386,19 @@ def update_borders(conn, tree=None) -> None:
     if focused is None:
         return
 
+    # SwayFX paints workspace descendants with client.focused even when no view has focus.
+    desktop = focused.type == "workspace"
+    if desktop != state.desktop_focused:
+        colors = ("$bg $surface $tab_text_dim $bg $surface" if desktop
+                  else "$bg $border #ffffff $focus_border $focus_border")
+        reply, = conn.command(f"client.focused {colors}")
+        if reply.success:
+            state.desktop_focused = desktop
+        else:
+            print(f"swayfx-placement-daemon: {reply.error}", file=sys.stderr)
+
     ws = focused.workspace()
     windows = visible_workspace_windows(ws)
-    visible_count = len(windows)
     tiled_count = sum(1 for con in windows if not is_floating(con))
 
     for con in windows:
@@ -368,8 +411,6 @@ def update_borders(conn, tree=None) -> None:
                 con,
                 "none" if tiled_count <= 1 or has_tabbed_parent(con) else "pixel",
             )
-        elif visible_count == 1 and getattr(con, "id", None) == getattr(focused, "id", None):
-            set_border(con, "none")
         else:
             set_border(con, "pixel")
 
@@ -452,6 +493,7 @@ def on_focus(conn, event) -> None:
     except Exception:
         pass
     tree = conn.get_tree()
+    record_focus(find_by_id(tree, event.container.id))
     focused = tree.find_focused()
     if (
         focused is not None
@@ -481,6 +523,12 @@ def on_layout_event(conn, _event) -> None:
     update_borders(conn)
 
 
+def on_binding(conn, event) -> None:
+    # Clicking the workspace does not emit window::focus or change workspace.
+    if event.binding.command == "nop desktop-focus":
+        update_borders(conn)
+
+
 def on_window_title(conn, event) -> None:
     con = find_by_id(conn.get_tree(), event.container.id)
     if con is not None and is_window(con):
@@ -498,6 +546,7 @@ def on_tick(conn, event) -> None:
     if getattr(event, "first", False):
         reconcile_maximize_marks(conn)
         update_borders(conn)
+        record_focus(conn.get_tree().find_focused())
 
 
 def reconcile_maximize_marks(conn, tree=None) -> None:
@@ -734,11 +783,15 @@ def self_test() -> None:
     autosplit(no_autosplit)
 
     focus_commands = []
-    cycle_ws = Stub(id=100, name="2", nodes=[], floating_nodes=[])
+    cycle_ws = Stub(id=100, type="workspace", name="2", nodes=[], floating_nodes=[])
     cycle_focus = cycle_ws
     cycle_ws.workspace = lambda: cycle_ws
     cycle_tree = Stub(find_focused=lambda: cycle_focus)
-    cycle_conn = Stub(get_tree=lambda: cycle_tree)
+    palettes = []
+    def apply_palette(command):
+        palettes.append(command)
+        return [Stub(success=True)]
+    cycle_conn = Stub(get_tree=lambda: cycle_tree, command=apply_palette)
 
     def cycle_window(con_id, **values):
         return Stub(
@@ -752,7 +805,20 @@ def self_test() -> None:
 
     hidden_tab = cycle_window(10, app_id="vesktop", visible=False)
     active_tab = cycle_window(20, app_id=TERMINAL_APP_ID, visible=True)
-    floating_x11 = cycle_window(30, window=123, floating="user_on")
+    floating_x11 = cycle_window(30, type="floating_con", window=123, floating="user_on")
+    cycle_ws.floating_nodes = [floating_x11]
+    cycle_focus = floating_x11
+    update_borders(cycle_conn)
+    assert focus_commands.pop() == (30, f"border pixel {DEFAULT_FLOATING_BORDER}")
+    floating_x11.border = "pixel"
+    floating_x11.current_border_width = DEFAULT_FLOATING_BORDER
+    cycle_focus = cycle_ws
+    on_binding(cycle_conn, Stub(binding=Stub(command="nop desktop-focus")))
+    update_borders(cycle_conn)
+    cycle_focus = floating_x11
+    update_borders(cycle_conn)
+    assert len(palettes) == 3 and palettes[0] == palettes[2] != palettes[1]
+    assert not focus_commands  # No resize border or keyboard focus changed.
     sentinel = cycle_window(40, app_id="test", marks=[NO_PLACE_MARK])
     cycle_ws.nodes = [Stub(nodes=[active_tab, hidden_tab])]
     cycle_ws.floating_nodes = [sentinel, floating_x11]
@@ -768,18 +834,69 @@ def self_test() -> None:
         assert focus_commands.pop() == (expected, "focus")
         cycle_ws.floating_nodes.reverse()
 
+    # Recency crosses nested tabs/floats rather than following creation order.
+    cycle_focus = active_tab
+    hidden_tab.marks = ["_swayfx_focus_10_300"]
+    active_tab.marks = ["_swayfx_focus_20_400"]
+    floating_x11.marks = ["_swayfx_focus_30_200"]
+    sentinel.marks.append("_swayfx_focus_40_999999")
+    outside_window = cycle_window(
+        50, app_id="other-workspace", marks=["_swayfx_focus_50_999999"]
+    )
+    cycle_tree.nodes = [cycle_ws, Stub(nodes=[outside_window])]
+    assert focus_workspace_window(cycle_conn) == 0
+    assert focus_commands.pop() == (10, "focus")
+    cycle_focus = hidden_tab
+    hidden_tab.marks = ["_swayfx_focus_10_500"]
+    assert focus_workspace_window(cycle_conn) == 0
+    assert focus_commands.pop() == (20, "focus")
+
+    # Cycling stays in creation order even when recency says otherwise.
+    cycle_focus = hidden_tab
+    assert focus_workspace_window(cycle_conn, -1) == 0
+    assert focus_commands.pop() == (30, "focus")
+
+    # Minimized, moved, and closed windows are absent from this workspace.
+    cycle_focus = active_tab
+    cycle_ws.nodes = [active_tab]
+    assert focus_workspace_window(cycle_conn) == 0
+    assert focus_commands.pop() == (30, "focus")
+
+    # Unrecorded windows still provide a deterministic startup fallback.
+    floating_x11.marks = []
+    assert focus_workspace_window(cycle_conn) == 0
+    assert focus_commands.pop() == (30, "focus")
+
+    # Only our numeric, per-container focus marks are read or replaced.
+    active_tab.marks += ["user-mark", "_swayfx_focus_20_invalid", "_swayfx_focus_99_999"]
+    record_focus(active_tab)
+    con_id, command = focus_commands.pop()
+    assert con_id == 20
+    assert command.startswith("unmark _swayfx_focus_20_400, mark --add _swayfx_focus_20_")
+    new_mark = command.rsplit("mark --add ", 1)[1]
+    active_tab.marks = [new_mark, "user-mark", "_swayfx_focus_20_invalid"]
+    assert focus_marks(active_tab) == [new_mark]
+    assert last_focus_time(active_tab) > 400
+    record_focus(None)
+    record_focus(cycle_ws)
+    record_focus(sentinel)
+
     cycle_focus = active_tab
     cycle_ws.nodes = [active_tab]
     cycle_ws.floating_nodes = []
     assert focus_workspace_window(cycle_conn, 1) == 0
+    assert focus_workspace_window(cycle_conn) == 0
     cycle_ws.nodes = []
     cycle_focus = cycle_ws
     assert focus_workspace_window(cycle_conn, -1) == 0
+    assert focus_workspace_window(cycle_conn) == 0
     cycle_ws.name = "__i3_scratch"
     cycle_ws.nodes = [hidden_tab, active_tab]
     assert focus_workspace_window(cycle_conn, 1) == 0
+    assert focus_workspace_window(cycle_conn) == 0
     cycle_focus = None
     assert focus_workspace_window(cycle_conn, 1) == 0
+    assert focus_workspace_window(cycle_conn) == 0
     assert focus_commands == []
 
 
@@ -787,15 +904,19 @@ def main() -> int:
     if sys.argv[1:] == ["--self-test"]:
         self_test()
         return 0
-    if sys.argv[1:] not in ([], ["--tabbed"], ["--focus-next"], ["--focus-prev"]):
+    if sys.argv[1:] not in (
+        [], ["--tabbed"], ["--focus-next"], ["--focus-prev"], ["--focus-back"]
+    ):
         print(
             "usage: swayfx-placement-daemon "
-            "[--tabbed|--focus-next|--focus-prev|--self-test]",
+            "[--tabbed|--focus-next|--focus-prev|--focus-back|--self-test]",
             file=sys.stderr,
         )
         return 2
 
     conn = i3ipc.Connection()
+    if sys.argv[1:] == ["--focus-back"]:
+        return focus_workspace_window(conn)
     if sys.argv[1:] in (["--focus-next"], ["--focus-prev"]):
         return focus_workspace_window(conn, 1 if sys.argv[1] == "--focus-next" else -1)
     if sys.argv[1:] == ["--tabbed"]:
@@ -808,6 +929,7 @@ def main() -> int:
     conn.on("window::close", on_window_close)
     conn.on("window::floating", on_window_floating)
     conn.on("window::focus", on_focus)
+    conn.on("binding", on_binding)
     conn.on("window::fullscreen_mode", on_fullscreen_mode)
     conn.on("tick", on_tick)
     # window::move was dropped from the triggers: it duplicated the focus

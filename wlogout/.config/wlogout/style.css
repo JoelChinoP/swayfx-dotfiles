@@ -1,3 +1,5 @@
+/* Verified against: https://github.com/ArtsyMacaw/wlogout
+ * Reviewed: 2026-12-14 */
 * {
   background-image: none;
   box-shadow: none;
@@ -30,8 +32,8 @@ button:focus {
   background-image: image(url("/usr/share/wlogout/icons/lock.png"));
 }
 
-#logout {
-  background-image: image(url("/usr/share/wlogout/icons/logout.png"));
+#suspend {
+  background-image: image(url("/usr/share/wlogout/icons/suspend.png"));
 }
 
 #reboot {

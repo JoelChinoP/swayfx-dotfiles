@@ -51,7 +51,7 @@ ensure_wlogout_pgp_key() {
     fi
 }
 
-ensure_wlogout_pgp_key
+if (( ! DRY_RUN )); then ensure_wlogout_pgp_key; fi
 paru_install swaylock-effects wlogout
 
 backup_system_file() {
@@ -152,14 +152,15 @@ uki_has_resume_hook() {
     local uki="$1" tmp rc=1
 
     command -v objcopy >/dev/null 2>&1 && command -v lsinitcpio >/dev/null 2>&1 || return 2
-    [[ -n "$uki" && -e "$uki" ]] || return 2
+    [[ -n "$uki" ]] || return 2
+    if [[ ! -e "$uki" ]] && ! sudo test -f "$uki"; then return 2; fi
     tmp="$(mktemp)"
     if [[ -r "$uki" ]]; then
         objcopy -O binary --only-section=.initrd "$uki" "$tmp" 2>/dev/null || true
     elif (( ! DRY_RUN )); then
         sudo objcopy -O binary --only-section=.initrd "$uki" "$tmp" 2>/dev/null || true
     fi
-    if [[ -s "$tmp" ]] && lsinitcpio "$tmp" 2>/dev/null | grep -qx 'hooks/resume'; then
+    if [[ -s "$tmp" ]] && lsinitcpio "$tmp" 2>/dev/null | grep -x 'hooks/resume' >/dev/null; then
         rc=0
     fi
     rm -f "$tmp"
@@ -175,7 +176,11 @@ fi
 install_system_template "$RESUME_DROPIN_SRC" "$RESUME_DROPIN" 0644
 uki="$(preset_uki)"
 uki_rc=0
-uki_has_resume_hook "$uki" || uki_rc=$?
+if (( DRY_RUN )); then
+    uki_rc=2
+else
+    uki_has_resume_hook "$uki" || uki_rc=$?
+fi
 if (( uki_rc == 1 )); then
     # The hook is configured but the current UKI was built without it.
     rebuild_uki=1
@@ -183,6 +188,8 @@ fi
 if (( rebuild_uki )); then
     log_info "rebuilding the initramfs/UKI with the resume hook"
     run sudo mkinitcpio -P
+elif (( uki_rc == 2 )); then
+    log_warn "could not inspect the UKI resume hook"
 else
     log_ok "initramfs already includes the resume hook"
 fi

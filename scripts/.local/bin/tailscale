@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verified against: https://github.com/tailscale/tailscale/issues/18294
-# Reviewed: 2026-07-25
+# Verified against: https://opencode.ai/docs/troubleshooting
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 
@@ -8,30 +9,27 @@ TAILSCALE=/usr/bin/tailscale
 OPERATOR=joel
 
 case "${1:-}" in
-up)
+up|--opencode-url)
     if (( $# != 1 )); then
         printf 'Use `tailscale up` sin opciones para activar OpenCode y SSH.\n' >&2
         exit 2
     fi
 
-    opencode_config_dir="$HOME/.config/opencode-dotfiles"
-    if [[ -r "$opencode_config_dir/defaults.env" ]]; then
-        # shellcheck disable=SC1091
-        source "$opencode_config_dir/defaults.env"
-    fi
-    if [[ -r "$opencode_config_dir/dotfiles.env" ]]; then
-        # shellcheck disable=SC1091
-        source "$opencode_config_dir/dotfiles.env"
-    fi
-    : "${OPENCODE_SERVE_PORT:=4096}"
-    if [[ ! "$OPENCODE_SERVE_PORT" =~ ^[0-9]+$ ]] \
-        || (( OPENCODE_SERVE_PORT < 1 || OPENCODE_SERVE_PORT > 65535 )); then
-        printf 'OPENCODE_SERVE_PORT no es un puerto valido.\n' >&2
+    service="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/service.json"
+    if ! port="$(jq -ers '
+        select(length == 1) | .[0] | select(.hostname == "127.0.0.1")
+        | .port | numbers | select(. == floor and . >= 1 and . <= 65535)
+    ' "$service" 2>/dev/null)"; then
+        printf 'OpenCode necesita un puerto local válido en service.json.\n' >&2
         exit 1
     fi
-    opencode_url="http://127.0.0.1:$OPENCODE_SERVE_PORT"
+    opencode_url="http://127.0.0.1:$port"
+    if [[ "$1" == --opencode-url ]]; then
+        printf '%s\n' "$opencode_url"
+        exit 0
+    fi
 
-    auth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+    auth_status="$(curl --noproxy '*' --silent --output /dev/null --write-out '%{http_code}' \
         --max-time 5 "$opencode_url/global/health" || true)"
     if [[ "$auth_status" != 401 && ! "$auth_status" =~ ^2[0-9][0-9]$ ]]; then
         printf 'OpenCode debe estar activo antes de conectar Tailscale.\n' >&2

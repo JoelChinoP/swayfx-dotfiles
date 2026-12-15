@@ -2,34 +2,33 @@
 # Launch the project browser with Wayland and VA-API focused flags.
 #
 # Verified against: https://brave.com/origin/linux/ and Chromium VA-API docs
-# Reviewed: 2026-07-07
+# Reviewed: 2026-11-16
 
 set -euo pipefail
 IFS=$'\n\t'
 
 DEV_PROFILE="${HOME}/.config/BraveSoftware/Brave-Origin-Dev"
+FALLBACK_FLAGS=(--password-store=gnome-libsecret --disable-vulkan --use-angle=gl)
 
 if [[ "${1:-}" == "--dev" ]]; then
     shift
     DEV_FLAGS=(
         --disable-web-security
+        # DEVIATION: hide NetLens/CDP debugging notices only in the dev profile;
+        # this suppresses debugger infobars for every extension in this process.
+        # Verified against: https://peter.sh/experiments/chromium-command-line-switches/#silent-debugger-extension-api
+        --silent-debugger-extension-api
         --user-data-dir="$DEV_PROFILE"
-        --password-store=basic
         --ozone-platform-hint=auto
         --enable-wayland-ime
         --force-dark-mode
         --ignore-gpu-blocklist
-        --disable-vulkan
-        --use-angle=gl
         --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks,WaylandWindowDecorations,WebUIDarkMode
     )
-    pkill -f "user-data-dir=$DEV_PROFILE" 2>/dev/null || true
-    sleep 0.5
-    rm -f "$DEV_PROFILE"/Singleton*
     if command -v brave-origin >/dev/null 2>&1; then
         exec brave-origin "${DEV_FLAGS[@]}" "$@"
     elif [[ -x /opt/brave-origin-bin/brave-origin ]]; then
-        exec /opt/brave-origin-bin/brave-origin "${DEV_FLAGS[@]}" "$@"
+        exec /opt/brave-origin-bin/brave-origin "${FALLBACK_FLAGS[@]}" "${DEV_FLAGS[@]}" "$@"
     fi
     printf 'swayfx-browser: no Brave Origin browser found. Install brave-origin-bin.\n' >&2
     exit 127
@@ -38,11 +37,8 @@ fi
 FLAGS=(
     --ozone-platform-hint=auto
     --enable-wayland-ime
-    --password-store=basic
     --force-dark-mode
     --ignore-gpu-blocklist
-    --disable-vulkan
-    --use-angle=gl
     --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks,WaylandWindowDecorations,WebUIDarkMode
 )
 
@@ -51,11 +47,12 @@ launch_origin_release() {
     if command -v brave-origin >/dev/null 2>&1; then
         exec brave-origin "${FLAGS[@]}" "$@"
     elif [[ -x /opt/brave-origin-bin/brave-origin ]]; then
-        exec /opt/brave-origin-bin/brave-origin "${FLAGS[@]}" "$@"
+        exec /opt/brave-origin-bin/brave-origin "${FALLBACK_FLAGS[@]}" "${FLAGS[@]}" "$@"
     fi
 }
 
 launch_origin_nightly() {
+    FLAGS+=("${FALLBACK_FLAGS[@]}")
     export CHROME_USER_DATA_DIR="${CHROME_USER_DATA_DIR:-$HOME/.config/BraveSoftware/Brave-Origin-Nightly}"
     if [[ -x /opt/brave.com/brave-origin-nightly/brave-origin ]]; then
         exec /opt/brave.com/brave-origin-nightly/brave-origin "${FLAGS[@]}" "$@"
@@ -68,7 +65,7 @@ if command -v brave-origin >/dev/null 2>&1 || [[ -x /opt/brave-origin-bin/brave-
 elif command -v brave-origin-nightly >/dev/null 2>&1 || [[ -x /opt/brave.com/brave-origin-nightly/brave-origin ]]; then
     launch_origin_nightly "$@"
 elif command -v brave >/dev/null 2>&1; then
-    exec brave "${FLAGS[@]}" "$@"
+    exec brave "${FALLBACK_FLAGS[@]}" "${FLAGS[@]}" "$@"
 fi
 
 printf 'swayfx-browser: no Brave Origin browser found. Install brave-origin-bin.\n' >&2

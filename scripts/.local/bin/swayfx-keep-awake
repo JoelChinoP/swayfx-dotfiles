@@ -41,8 +41,10 @@ if ! flock -n 9; then
     exit 1
 fi
 
-SWAYIDLE_PIDS=()
-mapfile -t SWAYIDLE_PIDS < <(pgrep -u "$UID" -x swayidle || true)
+timer_pids() {
+    pgrep -u "$UID" -f '^([^ ]*/)?swayidle -w timeout '
+}
+mapfile -t SWAYIDLE_PIDS < <(timer_pids || true)
 if (( ${#SWAYIDLE_PIDS[@]} > 1 )); then
     printf 'Hay mas de un swayidle activo; no se modifico ninguno.\n' >&2
     exit 1
@@ -52,6 +54,10 @@ SWAYIDLE_COMMAND=()
 if (( ${#SWAYIDLE_PIDS[@]} == 1 )); then
     SWAYIDLE_PID="${SWAYIDLE_PIDS[0]}"
     mapfile -d '' -t SWAYIDLE_COMMAND < "/proc/$SWAYIDLE_PID/cmdline"
+    if [[ " ${SWAYIDLE_COMMAND[*]} " == *before-sleep* ]]; then
+        printf 'Inicia una nueva sesión de Sway para separar el bloqueo de los temporizadores.\n' >&2
+        exit 1
+    fi
     if (( ${#SWAYIDLE_COMMAND[@]} == 0 )); then
         printf 'No se pudo guardar el comando de swayidle; no se modifico.\n' >&2
         exit 1
@@ -75,14 +81,14 @@ restore_idle() {
     flock -u 9
     exec 9>&-
 
-    if (( ${#SWAYIDLE_COMMAND[@]} > 0 )) && ! pgrep -u "$UID" -x swayidle >/dev/null; then
+    if (( ${#SWAYIDLE_COMMAND[@]} > 0 )) && ! timer_pids >/dev/null; then
         setsid -f "${SWAYIDLE_COMMAND[@]}" >/dev/null 2>&1
         for _ in {1..20}; do
-            pgrep -u "$UID" -x swayidle >/dev/null && break
+            timer_pids >/dev/null && break
             sleep 0.05
         done
 
-        if pgrep -u "$UID" -x swayidle >/dev/null; then
+        if timer_pids >/dev/null; then
             printf '\nModo normal restaurado: swayidle esta activo otra vez.\n'
         else
             printf '\nNo se pudo restaurar swayidle; recarga Sway o reinicia.\n' >&2

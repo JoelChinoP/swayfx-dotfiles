@@ -465,12 +465,8 @@ if (( ${#standard_brave[@]} > 0 )) && confirm "Remove standard Brave?"; then
   paru -Rns --noconfirm "${standard_brave[@]}"
 fi
 
-if confirm "Delete old standard Brave profile/cache/launchers?"; then
-  rm -rf ~/.config/BraveSoftware/Brave-Browser \
-         ~/.cache/BraveSoftware/Brave-Browser \
-         ~/.config/brave-flags.conf \
-         ~/.local/share/applications/brave-*.desktop
-fi
+# Stage 07 checks for running browsers before mutations, then offers a
+# private backup of the standard profile, cache and flags. Keep all launchers.
 
 paru -S --needed --noconfirm brave-origin-bin
 
@@ -635,7 +631,7 @@ w /sys/module/hibernate/parameters/compressor - - - - lz4
 
 ```ini
 [zram0]
-zram-size = min(ram / 2, 4096)
+zram-size = min(ram / 2, 8192)
 compression-algorithm = zstd
 swap-priority = 100
 ```
@@ -839,7 +835,7 @@ files themselves are not yet committed.
 
 ```sway
 # Verified against: https://github.com/WillPower3309/swayfx
-# Reviewed: 2026-09-06
+# Reviewed: 2026-11-10
 
 # === Pure-black palette ===
 set $bg          #000000
@@ -939,7 +935,8 @@ bindsym $mod+Shift+m      scratchpad show
 bindsym $mod+Shift+f      fullscreen toggle
 bindsym $mod+f            exec ~/.local/bin/swayfx-maximize
 bindsym $mod+w            exec ~/.local/bin/swayfx-placement-daemon --tabbed
-bindsym Mod1+Tab          exec ~/.local/bin/swayfx-placement-daemon --focus-next
+bindsym --release --whole-window button1 nop desktop-focus
+bindsym Mod1+Tab          exec ~/.local/bin/swayfx-placement-daemon --focus-back
 bindsym Mod1+Shift+Tab    exec ~/.local/bin/swayfx-placement-daemon --focus-prev
 bindsym $mod+Tab          workspace back_and_forth
 # bindsym $mod+v splitv  # Fibonacci owns split orientation
@@ -1264,7 +1261,7 @@ decisions in CONTEXT.md and the snippets above:
 - `gtk/.config/gtk-{3.0,4.0}/{settings.ini, gtk.css}`.
 - `environment/.config/environment.d/sway.conf`.
 - `gammastep/.config/gammastep/config.ini`.
-- `mpv/.config/mpv/{mpv.conf, scripts/uosc.lua}`.
+- `mpv/.config/mpv/mpv.conf` (built-in OSC).
 - `colors/.config/colors/blacked.conf` (replaces
   `catppuccin-mocha.conf`).
 - `starship/.config/starship.toml`.

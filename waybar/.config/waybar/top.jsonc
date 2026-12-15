@@ -1,5 +1,5 @@
-// Verified against: waybar(5), waybar-clock(5), waybar-battery(5), waybar-sway-workspaces(5)
-// Reviewed: 2026-08-03
+// Verified against: waybar(5), waybar-tray(5), waybar-clock(5), waybar-battery(5), waybar-sway-workspaces(5)
+// Reviewed: 2026-12-14
 {
   "name": "top",
   "layer": "top",
@@ -19,6 +19,7 @@
   ],
   "modules-right": [
     "network",
+    "tray",
     "pulseaudio",
     "battery",
     "custom/cpucap",
@@ -60,6 +61,10 @@
       // Right click toggles hour/date.
       "on-click-right": "mode"
     }
+  },
+  "tray": {
+    "ignore-list": ["nm-applet"],
+    "orders": { "blueman": -1 }
   },
   "network": {
     "format-wifi": "󰤨 {signalStrength}%",

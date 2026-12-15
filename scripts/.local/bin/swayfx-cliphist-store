@@ -16,7 +16,7 @@ tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 cat > "$tmp"
 
-chars="$(tr -d '[:space:]' < "$tmp" | head -c 64 | LC_ALL=C.UTF-8 wc -m)"
+chars="$(tr -d '[:space:]' < "$tmp" | LC_ALL=C.UTF-8 wc -m)"
 (( chars >= 2 )) || exit 0
 head -c 64 "$tmp" | grep -qi '^[[:space:]]*<meta http-equiv=' && exit 0
 

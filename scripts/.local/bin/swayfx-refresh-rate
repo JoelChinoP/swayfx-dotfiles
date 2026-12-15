@@ -74,7 +74,7 @@ matching_native_modes() {
         --argjson tolerance "$REFRESH_TOLERANCE_MHZ" '
         def abs: if . < 0 then -. else . end;
         .[]
-        | select(.active == true and .current_mode != null)
+        | select(.active == true and .current_mode != null and (.name | test("^(eDP|LVDS|DSI)-")))
         | . as $output
         | [
             .modes[]
@@ -111,7 +111,7 @@ apply_once() {
 
     profile="$(current_profile)"
     target_mhz="$(target_refresh_for_profile "$profile")"
-    rows="$(matching_native_modes "$target_mhz")"
+    rows="$(matching_native_modes "$target_mhz")" || return 1
 
     if [[ -z "$rows" ]]; then
         printf 'swayfx-refresh-rate: no active output exposes a native mode near %sHz for %s\n' \
@@ -129,7 +129,7 @@ apply_once() {
 
         refresh_hz="$(format_refresh_hz "$native_refresh")"
         mode="${width}x${height}@${refresh_hz}"
-        swaymsg output "$output" mode "$mode" >/dev/null
+        swaymsg output "$output" mode "$mode" >/dev/null || return 1
         printf 'swayfx-refresh-rate: %s -> %s (%s)\n' "$output" "$mode" "$profile" >&2
     done <<< "$rows"
 }
@@ -137,16 +137,14 @@ apply_once() {
 watch_power_source() {
     local last_profile profile
 
-    apply_once || true
-    last_profile="$(current_profile)"
+    last_profile=""
 
     while true; do
-        sleep "$WATCH_INTERVAL"
         profile="$(current_profile)"
-        if [[ "$profile" != "$last_profile" ]]; then
-            apply_once || true
+        if [[ "$profile" != "$last_profile" ]] && apply_once; then
             last_profile="$profile"
         fi
+        sleep "$WATCH_INTERVAL"
     done
 }
 

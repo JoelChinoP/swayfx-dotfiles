@@ -27,8 +27,6 @@ else
     C_RESET=""; C_DIM=""; C_INFO=""; C_OK=""; C_WARN=""; C_ERR=""; C_FATAL=""
 fi
 
-mkdir -p "$(dirname "$LOG_FILE")" "$STATE_DIR" "$BACKUP_DIR" 2>/dev/null || true
-
 _log() {
     # $1 = level color, $2 = level tag, $3.. = message
     local color="$1" tag="$2"; shift 2
@@ -40,6 +38,7 @@ _log() {
         "$*")"
     plain_line="$(printf '[%s] [%-5s] %s' "$ts" "$tag" "$*")"
     printf '%s\n' "$line" >&2
+    if (( DRY_RUN )); then return 0; fi
     local log_dir
     log_dir="$(dirname "$LOG_FILE")"
     if [[ -w "$log_dir" ]] && { [[ ! -e "$LOG_FILE" ]] || [[ -w "$LOG_FILE" ]]; }; then

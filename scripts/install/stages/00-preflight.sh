@@ -207,12 +207,14 @@ if ! command -v sudo >/dev/null 2>&1 || ! pkg_installed sudo; then
     exit 1
 fi
 
-log_info "verifying sudo (may prompt for password)"
-if ! sudo true; then
+if (( DRY_RUN )); then
+    log_warn "skipping sudo verification (dry-run)"
+elif ! sudo true; then
     log_fatal "sudo failed (user may not be in wheel, or password rejected)"
     exit 1
+else
+    log_ok "sudo verified"
 fi
-log_ok "sudo verified"
 
 # 5. Connectivity and time before package repair.
 check_network_reachable warn
@@ -233,7 +235,7 @@ check_network_reachable fatal
 
 # 8. Microcode actually loaded (warn-only; package presence was checked above).
 if grep -qE 'microcode' /proc/cpuinfo 2>/dev/null && \
-   journalctl -k --no-pager 2>/dev/null | grep -qiE 'microcode.*updated' ; then
+   journalctl -k -b --no-pager 2>/dev/null | grep -iE 'microcode.*updated' >/dev/null; then
     log_ok "AMD microcode loaded by the kernel"
 else
     log_warn "could not confirm microcode update from kernel log; verify the bootloader entry loads /amd-ucode.img before initramfs"

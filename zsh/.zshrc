@@ -1,7 +1,7 @@
 # ~/.zshrc — read by interactive zsh shells.
 #
 # Verified against: ArchWiki "zsh", zshoptions(1)
-# Reviewed: 2026-08-16
+# Reviewed: 2026-11-16
 
 # ── History ───────────────────────────────────────────────────────────
 HISTFILE="$XDG_STATE_HOME/zsh/history"
@@ -27,7 +27,17 @@ autoload -U colors && colors
 autoload -Uz compinit
 zmodload zsh/complist
 mkdir -p "$XDG_CACHE_HOME/zsh"
-compinit -d "$XDG_CACHE_HOME/zsh/zcompdump"
+# Full compinit re-audits every completion dir on each shell; -C trusts
+# the dump, so only re-audit when the dump is older than 24 h.
+() {
+    setopt local_options extended_glob
+    local dump="$XDG_CACHE_HOME/zsh/zcompdump"
+    if [[ -n ${dump}(#qN.mh-24) ]]; then
+        compinit -C -d "$dump"
+    else
+        compinit -d "$dump"
+    fi
+}
 
 # Case-insensitive completion, group results by tag.
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*' 'l:|=* r:|=*'
@@ -99,7 +109,6 @@ alias p='sudo pacman'
 alias pi='sudo pacman -S --needed'
 alias pr='sudo pacman -Rns'
 alias pq='pacman -Q'
-alias ps='pacman -Ss'
 # Force PKGBUILD review on every AUR build/upgrade (hardening after the
 # "Atomic Arch" AUR supply-chain attack). `y` inherits this via alias
 # recursion. Bootstrap scripts keep --noconfirm for clean provisioning.
@@ -138,20 +147,26 @@ _swayfx_prompt_spacing_after_command() {
 add-zsh-hook preexec _swayfx_capture_last_command
 add-zsh-hook precmd _swayfx_prompt_spacing_after_command
 
-# ── SSH Agent ──────────────────────────────────────────>
-if ! pgrep -u "$USER" ssh-agent > /dev/null; then
-  eval "$(ssh-agent -s)" > /dev/null
+# ── SSH Agent ─────────────────────────────────────────────────────────
+# Persist the agent env so every shell inherits SSH_AUTH_SOCK; keys load
+# on first use via AddKeysToAgent in ~/.ssh/config.
+_ssh_env="$XDG_STATE_HOME/ssh-agent.env"
+if [ ! -S "${SSH_AUTH_SOCK:-}" ] && [ -r "$_ssh_env" ]; then
+    . "$_ssh_env" >/dev/null
 fi
+if [ ! -S "${SSH_AUTH_SOCK:-}" ]; then
+    (umask 077; ssh-agent -s >| "$_ssh_env")
+    . "$_ssh_env" >/dev/null
+fi
+unset _ssh_env
 
-ssh-add ~/.ssh/gitlab_turing 2>/dev/null
-
-export PATH="$PATH:$HOME/development/flutter/bin"
+export PATH="$PATH:$HOME/Development/flutter/bin"
 
 export CHROME_EXECUTABLE=/usr/bin/brave-origin
 
 # SDK gestionado con las command-line tools de Google (no AUR) tras Atomic Arch.
-export ANDROID_HOME=$HOME/Android/Sdk
-export ANDROID_SDK_ROOT=$HOME/Android/Sdk
+export ANDROID_HOME=/opt/android/sdk
+export ANDROID_SDK_ROOT=$ANDROID_HOME
 export ANDROID_AVD_HOME=$HOME/.config/.android/avd
 export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
 
@@ -166,12 +181,6 @@ opencode() {
     fi
 }
 # <<< opencode-dotfiles skills env <<<
-
-export CONTEXT7_API_KEY="ctx7sk-cd580dc4-7d62-42b6-a26a-ce7e2ebc81f3"
-export PATH="$HOME/.local/bin:$PATH"
-
-export PATH="$HOME/.local/bin:$PATH"
-export PATH="$PATH:$HOME/go/bin"
 
 alias oc='command opencode'
 

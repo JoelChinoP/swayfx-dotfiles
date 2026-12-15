@@ -25,6 +25,15 @@ else
     sudo true || { log_fatal "sudo failed"; exit 1; }
 fi
 
+if pgrep -u "$UID" -x 'brave|brave-browser|brave-origin' >/dev/null; then
+    if (( DRY_RUN )); then
+        log_warn "close Brave before applying this stage"
+    else
+        log_fatal "close Brave before installing or migrating browser profiles"
+        exit 1
+    fi
+fi
+
 APP_PKGS=(
     nautilus loupe papers gnome-text-editor gnome-calculator
     file-roller mpv
@@ -66,9 +75,6 @@ OLD_BRAVE_PATHS=(
     "$HOME/.cache/BraveSoftware/Brave-Browser"
     "$HOME/.config/brave-flags.conf"
 )
-shopt -s nullglob
-OLD_BRAVE_PATHS+=("$HOME/.local/share/applications"/brave-*.desktop)
-shopt -u nullglob
 
 existing_old_brave_paths=()
 for path in "${OLD_BRAVE_PATHS[@]}"; do
@@ -76,10 +82,14 @@ for path in "${OLD_BRAVE_PATHS[@]}"; do
 done
 
 if (( ${#existing_old_brave_paths[@]} > 0 )); then
-    log_warn "old standard Brave profile/cache/launcher data found"
-    if confirm "Delete old standard Brave data for a clean Origin install?"; then
+    log_warn "old standard Brave data found; user launchers are preserved"
+    if confirm "Move old standard Brave data to a private backup?"; then
+        backup="$BACKUP_DIR/brave-$(date +%Y%m%d-%H%M%S)-$$"
+        run mkdir -m 700 -p "$backup"
         for path in "${existing_old_brave_paths[@]}"; do
-            run rm -rf -- "$path"
+            dest="$backup/${path#"$HOME"/}"
+            run mkdir -p "$(dirname "$dest")"
+            run mv -T -- "$path" "$dest"
         done
     else
         log_warn "old standard Brave data left in place"
@@ -104,11 +114,6 @@ migrate_brave_origin_path() {
 }
 
 paru_install brave-origin-bin
-
-if pgrep -u "$USER" -f 'brave-origin|Brave-Origin' >/dev/null 2>&1; then
-    log_fatal "close Brave Origin/Beta before migrating browser profile data"
-    exit 1
-fi
 
 migrate_brave_origin_path \
     "$HOME/.config/BraveSoftware/Brave-Origin-Beta" \

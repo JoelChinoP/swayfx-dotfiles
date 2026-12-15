@@ -5,7 +5,7 @@
 > **this file wins**. If anything is ambiguous, leave a `TODO:` and explain why
 > instead of guessing.
 >
-> Last reviewed: 2026-11-07.
+> Last reviewed: 2026-11-12.
 
 ---
 
@@ -79,16 +79,20 @@ Mapping to SwayFX features:
 | Window mode            | floating by default; maximize/tile with `$mod+f`              |
 | Close from bar         | `wlr/taskbar` middle click                                   |
 | Tabbed                 | `$mod+w`; joins the focused window to the workspace tab group |
-| Cycle windows          | `Alt+Tab` / `Alt+Shift+Tab`; next/previous in the current workspace |
+| Previous window        | `Alt+Tab`; toggle with the last-used window in the current workspace |
+| Cycle windows          | `Alt+Shift+Tab`; previous in stable creation order within the current workspace |
 | Previous workspace     | `$mod+Tab`; switch back to the previously focused workspace    |
 | Tile / split           | automatic Fibonacci splits; `$mod+e` toggles split direction |
 | Top bar                | Waybar instance with `top.jsonc` + `top.css`                 |
 | Bottom bar             | **Second Waybar instance** with taskbar + scratchpad indicator; manual toggle |
 
-Window cycling uses stable container creation order, includes floating windows
-and inactive tabs, and wraps within the current workspace. Hidden scratchpad
-windows stay outside the cycle. Focusing another window follows Sway's native
-behavior, including leaving fullscreen when it obscures the target.
+Both window shortcuts include floating windows and inactive tabs, and exclude
+hidden scratchpad windows and other workspaces. `Alt+Tab` uses focus history
+recorded by the resident placement daemon in hidden per-window marks, which
+survive daemon/config reloads. Windows not yet recorded fall back to stable
+creation order. `Alt+Shift+Tab` cycles backwards in that creation order and
+wraps within the current workspace. Focusing another window follows Sway's
+native behavior, including leaving fullscreen when it obscures the target.
 
 > **Upstream warning about `scratchpad_minimize`**: the SwayFX README says
 > "we recommend keeping this setting off, as there are many kinks to iron
@@ -165,7 +169,9 @@ Catppuccin. The project uses a neutral very-dark palette:
 - **Shadows**: disabled globally for GPU/battery savings.
 - **Corners**: `corner_radius 10`.
 - **Borders**: `default_border pixel 3`, `default_floating_border pixel 3`,
-  `smart_borders no`.
+  `smart_borders no`. A lone floating window keeps its 3 px resize border.
+  Clicking the wallpaper leaves the resize border in place but removes the
+  yellow focus highlight until a window is focused again.
 - **Outer gaps**: 1 px horizontal and vertical when the tiling area is shared.
   Lone tiled or tabbed groups stay flush to the workspace (`smart_gaps on`).
 - Per-window blur **disabled** for graphics editors (gimp, krita,
@@ -215,34 +221,39 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **Window IPC helpers**: `python-i3ipc` for floating placement, stable
   workspace-root tabbing, maximize state, and border policy.
 - **Lock**: `swaylock-effects` (AUR).
-- **Idle**: `swayidle`. Idle sleep, the lid switch, and the power menu use
+- **Idle**: `swayidle`. Idle sleep, the lid switch, and both power menus use
   logind's `sleep` action: `suspend-then-hibernate` when hibernation is
   available, plain suspend otherwise.
-- **Temporary awake mode**: the `awake` alias pauses `swayidle` and inhibits
+- **Temporary awake mode**: the `awake` alias pauses idle timers and inhibits
   lid-triggered suspension until Ctrl+C. While active, closing the lid powers
   off only active internal panels; opening it powers them back on. Sway switch
   bindings handle this without polling, including while manually locked and
   across config reloads. Exiting `awake` restores panel power and the saved
-  idle command. External displays and window placement are preserved.
-- **Power menu**: `wlogout`. Lightweight fallback: `fuzzel --dmenu` script.
+  idle command. A separate lock listener stays active before sleep and on
+  explicit lock requests. External displays and window placement are preserved.
+- **Power menu**: `wlogout` uses a 2×2 grid (lock, sleep, reboot, power off).
+  The `fuzzel --dmenu` fallback also offers logout.
   The physical power key is handled by Sway (`XF86PowerOff`) and opens this
   menu; logind is configured with `HandlePowerKey=ignore` so it does not
   power off the laptop directly.
 - **Wallpaper**: `swaybg`. Pure-black if no image set.
 - **Audio**: `pipewire`/`wireplumber`/`pipewire-pulse` + `pavucontrol`.
   Requires `sof-firmware` (premise §2).
-- **Network**: NetworkManager + `nm-applet` in tray.
+- **Network**: NetworkManager. The tray between Wi-Fi and audio shows Blueman's
+  native on/off icon and hides the duplicate network indicator. Use
+  systemd-resolved for split DNS with Tailscale on this host.
 - **Remote access**: Tailscale from the official Arch repository.
   `tailscaled.service` is always enabled, but the installer never connects or
   supplies an auth key. Because Tailscale 1.98.9 cannot persist an operator
   before its first profile login, a wrapper and two exact `sudoers` commands
   bootstrap `tailscale up --operator=joel` or repair a profile created via
   `login` with `tailscale set --operator=joel`. A user-invoked plain `up`
-  reads the deployed OpenCode port, verifies server health, connects, resets the
+  reads the loopback port from OpenCode V2 `service.json`, verifies server health, connects, resets the
   node's Serve config, serves the localhost backend at HTTPS root, and enables
   Tailscale SSH. Plain `down` resets Serve, disables SSH, and disconnects.
   Other subcommands delegate to the official binary.
-- **Bluetooth**: bluez/bluez-utils + blueman-applet.
+- **Bluetooth**: start each Sway session with Bluetooth blocked, even on AC.
+  Keep Blueman available for manual activation. Reloads preserve the current state.
 - **AMD drivers**: `mesa`, `vulkan-radeon`, `libva-utils`. Arch's
   `mesa` package provides the VA-API Mesa driver on current repos;
   `mesa-vdpau` is no longer available. Requires `amd-ucode`
@@ -295,7 +306,13 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   `swayfx-cliphist-store`, which skips copies with fewer than 2 non-blank
   characters and browser `<meta http-equiv>` image stubs, and caps history at
   500 items. Ghostty keeps `copy-on-select = clipboard` and herdr keeps its
-  defaults, so terminal copy behavior is unchanged.
+  defaults. Temporary Ghostty mitigation: `clipboard-write = deny` blocks
+  application OSC 52 writes that can leave GTK's Wayland clipboard stuck on
+  old text after a competing native write. Ghostty's own copy/paste and
+  OpenCode's local native clipboard remain available; OSC-52-only copying
+  (including some remote/tmux/editor workflows) is unavailable. Restore
+  `clipboard-write = allow` and reload Ghostty to undo this mitigation;
+  the README documents verification and an isolated opt-out window.
   `swayfx-cliphist-menu` (fuzzel, `$mod+Ctrl+v`) shows pins first
   (`~/.local/share/swayfx-clipboard/pins/`, never trimmed), text and image
   thumbnails, and pastes on Enter via `wtype` (Ctrl+Shift+V for text in
@@ -337,7 +354,9 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **PDF**: `papers`.
 - **Images**: `loupe`.
 - **Calculator**: `gnome-calculator` (floating).
-- **Multimedia**: `mpv` + `uosc` + `hwdec=auto-safe`.
+- **Multimedia**: `mpv` with its built-in OSC and `hwdec=auto-safe`.
+- **Browser storage**: use GNOME Libsecret with the unlocked login keyring.
+- **Terminal I/O**: use Ghostty's epoll backend to avoid io_uring wait accounting.
 - **Archive backends**: `unzip`, `zip`, `p7zip`, `tar`, `file-roller`,
   `thunar-archive-plugin` (used regardless of Nautilus vs Thunar).
 - **Resource monitors**: `mission-center` (official repo, GUI), `btop` (TUI).
@@ -348,7 +367,7 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   workflows, and `man` pages have a reliable pager on minimal installs.
 - **Firewall (optional)**: `ufw`. Installed **inactive**; user enables it
   after setting their own rules.
-- **zram**: `zram-generator`, 4 GB, zstd, priority 100, with
+- **zram**: `zram-generator`, half of RAM capped at 8 GiB, zstd, priority 100, with
   `vm.swappiness=180` and `vm.page-cluster=0` for compressed-RAM swap
   under Docker/container pressure. The hibernation `/swapfile` keeps the
   kernel default lower priority, so zram stays the primary swap.
@@ -489,7 +508,7 @@ swayfx-dotfile/
 ├── gtk/.config/{gtk-3.0,gtk-4.0}/{settings.ini,gtk.css}
 ├── environment/.config/environment.d/sway.conf
 ├── gammastep/.config/gammastep/config.ini
-├── mpv/.config/mpv/{mpv.conf,scripts/uosc.lua}
+├── mpv/.config/mpv/mpv.conf
 ├── scripts/.local/bin/swayfx-browser
 ├── colors/.config/colors/blacked.conf
 ├── starship/.config/starship.toml
@@ -590,9 +609,11 @@ Grouped so a failure points to the responsible stage.
       the top bar visible.
 - [ ] `$mod+Shift+f` toggles fullscreen; `$mod+f` maximizes/restores and
       `$mod+w` creates a stable 28 px tabbed group without a workspace flash.
-- [ ] `Alt+Tab` / `Alt+Shift+Tab` cycle current-workspace windows in both
-      directions, including inactive tabs and floating windows; `$mod+Tab`
-      still switches to the previous workspace.
+- [ ] `Alt+Tab` toggles with the last-used current-workspace window;
+      `Alt+Shift+Tab` cycles backwards through current-workspace windows in
+      stable creation order, including inactive tabs and floating windows.
+      Neither shortcut restores hidden scratchpad windows or leaves the
+      workspace; `$mod+Tab` still switches to the previous workspace.
 - [ ] Terminal blurred at 0.85 while floating and opaque while tiled/tabbed;
       everything else remains opaque.
 
@@ -658,7 +679,7 @@ Grouped so a failure points to the responsible stage.
 
 - [ ] `free -m` 30 s after login with no apps → < 600 MB used (target
       ~560 MB; ceiling 600 MB).
-- [ ] `zramctl` shows `/dev/zram0` 4 GB zstd.
+- [ ] `zramctl` shows `/dev/zram0` at half RAM (up to 8 GiB), zstd.
 - [ ] `sysctl -n vm.swappiness` → `180`.
 - [ ] `sysctl -n vm.page-cluster` → `0`.
 - [ ] `~/swayfx-dotfiles-install.log` has no `[ERROR]` / `[FATAL]` lines.

@@ -10,6 +10,7 @@
 : "${XDG_DATA_HOME:=$HOME/.local/share}"
 : "${XDG_STATE_HOME:=$HOME/.local/state}"
 export XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
+export PUB_CACHE="$HOME/.cache/dart/pub"
 
 # User-local binaries (powermenu, screenshot helpers, etc.).
 case ":$PATH:" in
@@ -25,3 +26,4 @@ export PONYTAIL_DEFAULT_MODE=lite
 
 # opencode-dotfiles-v2: herramientas administradas
 export PATH="${XDG_DATA_HOME:-$HOME/.local/share}/opencode-dotfiles-v2/bin:$PATH"
+if [[ -r "$HOME/.cargo/env" ]]; then . "$HOME/.cargo/env"; fi

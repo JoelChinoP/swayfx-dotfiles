@@ -103,11 +103,8 @@ run_ssh="$(jq -r ".RunSSH" <<<"$prefs")"
 serve="$(/usr/bin/tailscale serve status --json 2>/dev/null)" || exit 1
 if [[ "$want_running" == true ]]; then
     [[ "$run_ssh" == true ]] || exit 1
-    config_dir="$HOME/.config/opencode-dotfiles"
-    [[ -r "$config_dir/defaults.env" ]] && source "$config_dir/defaults.env"
-    [[ -r "$config_dir/dotfiles.env" ]] && source "$config_dir/dotfiles.env"
-    target="http://127.0.0.1:${OPENCODE_SERVE_PORT:-4096}"
-    auth_status="$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$target/global/health" || true)"
+    target="$("$HOME/.local/bin/tailscale" --opencode-url)" || exit 1
+    auth_status="$(curl --noproxy 127.0.0.1 -s -o /dev/null -w "%{http_code}" --max-time 5 "$target/global/health" || true)"
     [[ "$auth_status" == 401 || "$auth_status" =~ ^2[0-9][0-9]$ ]] || exit 1
     jq -e --arg target "$target" '\''
         keys == ["TCP", "Web"] and
@@ -128,6 +125,12 @@ check_cmd "Inter font installed" bash -c "fc-match -f '%{family}\n' 'Inter' | gr
 check_cmd "Python i3ipc module installed" /usr/bin/python -c 'import i3ipc'
 check_cmd "Brave Origin installed" pacman -Q brave-origin-bin
 check_cmd "Mermaid CLI installed" command -v mmdc
+check_cmd "Markdown viewer installed" command -v glow
+check_cmd "Brave uses the login keyring" grep -Fxq -- '--password-store=gnome-libsecret' "$HOME/.config/brave-origin-flags.conf"
+check_cmd "mpv accepts configuration" bash -c '
+output="$(mpv --show-profile=gpu-hq 2>&1)" || exit 1
+[[ "$output" != *"setting option "*" failed."* && "$output" != *"Error parsing option"* ]]
+'
 check_cmd "standard Brave package absent" bash -c '
 for pkg in brave-bin brave-beta-bin brave-nightly-bin brave-browser; do
     pacman -Q "$pkg" >/dev/null 2>&1 && exit 1
@@ -269,7 +272,11 @@ check_live_cmd "running compositor is SwayFX" bash -c '
 swaymsg -t get_version >/dev/null 2>&1 || exit 1
 sway --version 2>/dev/null | grep -qi swayfx || pacman -Q swayfx >/dev/null 2>&1
 '
-check_live_cmd "two waybar instances running" bash -c '[ "$(pgrep -cx waybar 2>/dev/null || true)" -eq 2 ]'
+check_live_cmd "top waybar running" pgrep -u "$UID" -f '^([^ ]*/)?waybar .*top\.jsonc'
+if ! pgrep -u "$UID" -f '^([^ ]*/)?waybar .*bottom\.jsonc' >/dev/null; then
+    warn_check "bottom waybar not running (Super+Shift+B toggles it)"
+fi
+check_live_cmd "independent pre-sleep lock listener" pgrep -u "$UID" -f '^([^ ]*/)?swayidle -w before-sleep swaylock -f lock swaylock -f$'
 check_live_cmd "display refresh matches power source" bash -c '
 target=48000
 for supply in /sys/class/power_supply/*; do
@@ -286,7 +293,7 @@ swaymsg -t get_outputs 2>/dev/null | jq -e --argjson target "$target" --argjson 
 def abs: if . < 0 then -. else . end;
 [
   .[]
-  | select(.active == true and .current_mode != null)
+  | select(.active == true and .current_mode != null and (.name | test(\"^(eDP|LVDS|DSI)-\")))
   | . as \$output
   | select(any(.modes[]; .width == \$output.current_mode.width and .height == \$output.current_mode.height and (((.refresh - \$target) | abs) <= \$tolerance)))
   | select(((.current_mode.refresh - \$target) | abs) <= \$tolerance)

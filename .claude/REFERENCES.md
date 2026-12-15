@@ -300,6 +300,34 @@ Reviewed: 2026-05-18.
   auth is therefore limited to `greetd` and `swaylock`, with short
   timeouts and password fallback.
 
+### 3.2. Ghostty stale clipboard mitigation
+
+Reviewed: 2026-11-12. Versions tested: Ghostty 1.4.0-1, GTK 4.24.1-1,
+SwayFX 0.6-0, wl-clipboard 2.3.0-1; the reported workflow used OpenCode 2.2.7.
+
+- Reproduced stale `Ctrl+Shift+V` in a plain capture program inside the
+  affected Ghostty process, without OpenCode or herdr. The system clipboard
+  and history agreed; Ghostty pasted an older entry. A fresh process worked.
+- An isolated headless SwayFX test reproduced the trigger: acquire an input
+  serial, write text **A** with `wl-copy`, then write **B** through OSC 52.
+  GTK submits its older serial; Sway rejects the selection without cancelling
+  GTK's source. GTK consequently keeps treating its local **B** as owner and
+  ignores later offers. After a native copy of **C**, the system reads **C**
+  while Ghostty still pastes **B**. Wayland tracing confirmed the selection
+  request, later offers, and absence of cancellation.
+- The same test with `clipboard-write = deny` reads and pastes **C**.
+  This is a mitigation of the application-write trigger, not an upstream
+  GTK fix. It does not block Ghostty's own selection/keybinding copies.
+- Native-copy applications such as local OpenCode can continue to copy;
+  OSC-52-only applications cannot. The user explicitly accepted this tradeoff.
+  Rollback is `clipboard-write = allow` plus a Ghostty config reload.
+  The README contains manual checks and a per-process opt-out command.
+- Upstream: [Ghostty discussion 14183](https://github.com/ghostty-org/ghostty/discussions/14183),
+  [GTK issue 8446](https://gitlab.gnome.org/GNOME/gtk/-/work_items/8446),
+  [Ghostty clipboard-write reference](https://ghostty.org/docs/config/reference#clipboard-write).
+  The GTK report also covers KWin's different rejection behavior; a fix for
+  that compositor alone must not be assumed to fix Sway/wlroots.
+
 ## 4. Things deliberately NOT borrowed
 
 - **Eww widgets** for the bar/dock: 4 of 5 references use them, but Eww

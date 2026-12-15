@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube Hardware Codecs",
+  "description": "Avoid software AV1 playback on Vega 8 while keeping VP9 and H.264 available.",
+  "version": "1.0",
+  "content_scripts": [{
+    "matches": ["https://*.youtube.com/*", "https://www.youtube-nocookie.com/*"],
+    "js": ["codecs.js"],
+    "world": "MAIN",
+    "run_at": "document_start",
+    "all_frames": true
+  }]
+}

@@ -1,11 +1,13 @@
 [Desktop Entry]
+# Verified against: satty(1), Desktop Entry Spec 1.5
+# Reviewed: 2026-12-14
 Type=Application
 Name=Editor de Capturas
 Name[es]=Editor de Capturas
 Name[es_PE]=Editor de Capturas
 Comment=Edita y anota capturas de pantalla
 Icon=satty
-Exec=satty --filename %f
+Exec=sh -c "exec \\"\\$HOME/.local/bin/swayfx-screenshot\\" edit \\"\\$@\\"" satty %f
 Terminal=false
 Categories=Graphics;RasterGraphics;
 Keywords=captura;pantalla;anotación;screenshot;satty;

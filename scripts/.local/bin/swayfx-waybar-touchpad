@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Emite JSON para el módulo custom/touchpad de waybar.
+# Verified against: sway-input(5), sway-ipc(7)
+# Reviewed: 2026-12-14
 set -euo pipefail
 
 swaymsg -t get_inputs 2>/dev/null | python3 -c "
@@ -24,9 +26,9 @@ else:
     mouse = ' · Mouse conectado' if has_mouse else ''
 
     if se == 'enabled':
-        out = {'text': '󰍽', 'tooltip': f'Touchpad activo{mouse} — clic: desactivar', 'class': 'on'}
+        out = {'text': '󰍽', 'tooltip': f'Touchpad activo{mouse} — clic: desactivar · derecho: automático', 'class': 'on'}
     elif se == 'disabled':
-        out = {'text': '󰍾', 'tooltip': f'Touchpad inactivo{mouse} — clic: activar', 'class': 'off'}
+        out = {'text': '󰍾', 'tooltip': f'Touchpad inactivo{mouse} — clic: activar · derecho: automático', 'class': 'off'}
     else:
         if has_mouse:
             out = {'text': '󰍾', 'tooltip': 'Touchpad auto · Mouse conectado — clic: forzar activo', 'class': 'off'}
@@ -34,4 +36,4 @@ else:
             out = {'text': '󰍽', 'tooltip': 'Touchpad auto · Sin mouse — clic: desactivar', 'class': 'on'}
 
 print(json.dumps(out, ensure_ascii=False))
-" 2>/dev/null || printf '{"text":"󰍽","tooltip":"Error","class":"on"}\n'
+" 2>/dev/null || printf '{"text":"󰍽","tooltip":"Error","class":"error"}\n'

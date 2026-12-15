@@ -2,8 +2,8 @@
 # Restart a user daemon if it exits, without spawning duplicates on reload.
 # Optional --replace atomically supersedes the current watcher and child.
 #
-# Verified against: flock(1), pgrep(1)
-# Reviewed: 2026-08-23
+# Verified against: flock(1), pgrep(1), swaymsg(1), bash(1) wait
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -19,8 +19,9 @@ shift
 daemon_args=("$@")
 name="$(basename "$daemon")"
 runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+[[ -S "${SWAYSOCK:?missing compositor socket}" ]] || exit 1
 lock_scope=""
-if (( replace )) && [[ -n "${SWAYSOCK:-}" ]]; then
+if (( replace )) || [[ "$name" == swayfx-refresh-rate ]]; then
     lock_scope=".$(basename "$SWAYSOCK")"
 fi
 lock_file="$runtime_dir/${name}${lock_scope}.lock"
@@ -41,10 +42,7 @@ if (( replace )); then
     # to this compositor socket so isolated/headless sessions remain untouched.
     exec 8>"${lock_file}.replace"
     flock 8
-    pgrep_args=(-f "${name}$")
-    if [[ -n "${SWAYSOCK:-}" ]]; then
-        pgrep_args=(--env "SWAYSOCK=$SWAYSOCK" "${pgrep_args[@]}")
-    fi
+    pgrep_args=(-u "$UID" --env "SWAYSOCK=$SWAYSOCK" -f "${name}$")
     for pid in $(pgrep "${pgrep_args[@]}" || true); do
         [[ "$pid" == "$$" ]] && continue
         mapfile -d '' -t argv < "/proc/$pid/cmdline" 2>/dev/null || continue
@@ -76,15 +74,42 @@ if (( replace )); then
     flock -u 8
     exec 8>&-
 else
-    flock -n 9 || exit 0
+    # One battery policy per user, including during compositor handover.
+    flock -w 2 9 || exit 0
 fi
+
+# One subscription ends on both graceful shutdown and a broken IPC socket.
+# Never let the children inherit the lock or outlive this supervisor.
+child=""
+monitor=""
+cleanup() {
+    local pid
+    for pid in "$child" "$monitor"; do
+        [[ -n "$pid" ]] || continue
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT HUP
+swaymsg -t subscribe '["shutdown"]' 9>&- >/dev/null &
+monitor=$!
+
+run_while_connected() {
+    local finished
+    "$@" 9>&- &
+    child=$!
+    wait -n -p finished "$monitor" "$child" || true
+    [[ "${finished:-}" == "$child" ]] || exit 0
+    child=""
+}
 
 # Exponential backoff so a permanently crashing daemon cannot busy-loop
 # at 1 restart/s; a run that survives >60s resets the delay.
 delay=1
 while true; do
     start="$(date +%s)"
-    "$daemon" "$@" 9>&- || true
+    run_while_connected "$daemon" "$@"
     elapsed=$(( $(date +%s) - start ))
 
     if (( elapsed > 60 )); then
@@ -93,5 +118,5 @@ while true; do
         delay=$(( delay * 2 ))
         (( delay > 30 )) && delay=30
     fi
-    sleep "$delay"
+    run_while_connected sleep "$delay"
 done

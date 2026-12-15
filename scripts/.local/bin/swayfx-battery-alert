@@ -17,7 +17,7 @@
 #
 # Verified against: Linux power_supply sysfs ABI, systemctl(1) sleep/hibernate,
 #   logind.conf(5) SleepOperation=, notify-send(1), pw-play(1), wpctl(1)
-# Reviewed: 2026-11-08
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -52,6 +52,8 @@ WOKE=1          # The first check counts as waking up (login or boot).
 CYCLE_RESET=0   # Set when the charger cancels an action.
 CRITICAL_AT=0
 SAVED_VOLUME=""
+SAVED_SINK=""
+SAVED_SERIAL=""
 SAVED_MUTED=0
 CHILD_PID=""
 ALARM_PID=""
@@ -68,6 +70,7 @@ external_power_online() {
 
     for supply in "$POWER_SUPPLY_DIR"/*; do
         [[ -r "$supply/type" && -r "$supply/online" ]] || continue
+        [[ -r "$supply/scope" && "$(<"$supply/scope")" == Device ]] && continue
         if [[ "$(<"$supply/type")" != "Battery" && "$(<"$supply/online")" == "1" ]]; then
             return 0
         fi
@@ -82,6 +85,7 @@ discharging_capacity() {
     external_power_online && return 1
     for supply in "$POWER_SUPPLY_DIR"/*; do
         [[ -r "$supply/type" && -r "$supply/status" && -r "$supply/capacity" ]] || continue
+        [[ -r "$supply/scope" && "$(<"$supply/scope")" == Device ]] && continue
         type="$(<"$supply/type")"
         status="$(<"$supply/status")"
         capacity="$(<"$supply/capacity")"
@@ -171,6 +175,7 @@ play_warning() {
 # The volume is raised for the clip and restored by reap_alarm() afterwards.
 play_alarm() {
     stop_alarm
+    restore_alarm_volume
     raise_alarm_volume
     if (( DRY_RUN )); then printf 'ALARM play %s\n' "${ALARM_SOUND##*/}"; return 0; fi
     [[ -r "$ALARM_SOUND" ]] || return 0
@@ -215,33 +220,45 @@ headphones_active() {
     [[ "$port" == *headphone* || "$port" == *headset* ]]
 }
 
+sink_identity() {
+    # PipeWire can recycle node IDs after a disconnect.
+    LC_ALL=C wpctl inspect "$1" 2>/dev/null | awk '
+        /^id [0-9]+,/ { id = $2; sub(/,$/, "", id) }
+        /object\.serial = "[0-9]+"/ { serial = $NF; gsub(/"/, "", serial) }
+        END { if (id && serial) print id, serial; else exit 1 }'
+}
+
 raise_alarm_volume() {
-    local line volume
+    local line volume identity
 
     # Keep the original level saved if an earlier clip already raised it.
     [[ -z "$SAVED_VOLUME" ]] || return 0
     if (( DRY_RUN )); then SAVED_VOLUME=dry; printf 'VOLUME raise\n'; return 0; fi
     command -v wpctl >/dev/null 2>&1 || return 0
     # LC_ALL=C keeps "0.70" a decimal number under comma locales such as es_PE.
-    line="$(LC_ALL=C wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)" || return 0
+    identity="$(sink_identity @DEFAULT_AUDIO_SINK@)" || return 0
+    IFS=' ' read -r SAVED_SINK SAVED_SERIAL <<< "$identity"
+    line="$(LC_ALL=C wpctl get-volume "$SAVED_SINK" 2>/dev/null)" || return 0
     volume="$(awk '{ print $2 }' <<< "$line")"
     [[ "$volume" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
 
     SAVED_VOLUME="$volume"
     SAVED_MUTED=0
     if [[ "$line" == *MUTED* ]]; then SAVED_MUTED=1; fi
-    wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 2>/dev/null || true
+    wpctl set-mute "$SAVED_SINK" 0 2>/dev/null || true
     if ! headphones_active &&
         LC_ALL=C awk -v v="$volume" -v min="$ALARM_MIN_VOLUME" 'BEGIN { exit !(v < min) }'; then
-        LC_ALL=C wpctl set-volume @DEFAULT_AUDIO_SINK@ "$ALARM_MIN_VOLUME" 2>/dev/null || true
+        LC_ALL=C wpctl set-volume "$SAVED_SINK" "$ALARM_MIN_VOLUME" 2>/dev/null || true
     fi
 }
 
 restore_alarm_volume() {
     [[ -n "$SAVED_VOLUME" ]] || return 0
     if (( DRY_RUN )); then SAVED_VOLUME=""; printf 'VOLUME restore\n'; return 0; fi
-    LC_ALL=C wpctl set-volume @DEFAULT_AUDIO_SINK@ "$SAVED_VOLUME" 2>/dev/null || true
-    if (( SAVED_MUTED )); then wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 2>/dev/null || true; fi
+    if [[ "$(sink_identity "$SAVED_SINK")" == "$SAVED_SINK $SAVED_SERIAL" ]]; then
+        LC_ALL=C wpctl set-volume "$SAVED_SINK" "$SAVED_VOLUME" 2>/dev/null || true
+        if (( SAVED_MUTED )); then wpctl set-mute "$SAVED_SINK" 1 2>/dev/null || true; fi
+    fi
     SAVED_VOLUME=""
 }
 
@@ -280,18 +297,19 @@ critical_action() {
 
 # countdown SECONDS quiet|loud TITLE BODY ({t} is replaced by the time left).
 # Returns 0 when the time ran out while discharging, 1 when the charger was
-# connected, and 2 when the system slept in the meantime.
+# connected, 2 after sleep, 3 to recheck a drop into the critical range.
 countdown() {
     local total="$1" mode="$2" title="$3" body="$4"
     local start=$EPOCHSECONDS prev=$EPOCHSECONDS now remaining shown=-1 late_warned=0 waited=0
-    local loud_mode=0 poll=1 plays=0
+    local loud_mode=0 poll=1 plays=0 level
 
     if [[ "$mode" == loud ]]; then loud_mode=1; poll=0.5; fi
     while true; do
         now=$EPOCHSECONDS
-        discharging_capacity >/dev/null || return 1
+        level="$(discharging_capacity)" || return 1
         # Sleeping stops this loop; a gap beyond the planned wait means it slept.
         if (( now - prev > waited + RESUME_GAP )); then WOKE=1; return 2; fi
+        if (( ! loud_mode && level <= CRITICAL_LEVEL )); then return 3; fi
         prev=$now
         remaining=$(( total - (now - start) ))
         (( remaining > 0 )) || return 0
@@ -352,6 +370,7 @@ sleep_stage() {
             ;;
         1) charger_connected ;;
         2) log "the system slept during the low-battery countdown" ;;
+        3) return 3 ;;
     esac
 }
 
@@ -409,7 +428,12 @@ watch() {
                 warn_level "$capacity"
             elif (( last > SLEEP_LEVEL && ! slept )); then
                 slept=1
-                sleep_stage "$capacity"
+                sleep_stage "$capacity" || {
+                    # Re-read AC and capacity immediately, without a polling delay.
+                    [[ $? == 3 ]] || return 1
+                    prev=$EPOCHSECONDS
+                    continue
+                }
             elif (( capacity < last )); then
                 warn_level "$capacity"
             fi
@@ -446,13 +470,24 @@ self_test() {
     (( SLEEP_LEVEL > CRITICAL_LEVEL ))
 
     dir="$(mktemp -d)"
-    mkdir -p "$dir/BAT0" "$dir/AC0"
+    mkdir -p "$dir/BAT0" "$dir/AC0" "$dir/mouse" "$dir/usb"
+    printf 'Device\n' > "$dir/mouse/scope"
+    printf 'Battery\n' > "$dir/mouse/type"
+    printf '4\n' > "$dir/mouse/capacity"
+    printf 'Discharging\n' > "$dir/mouse/status"
+    printf 'Device\n' > "$dir/usb/scope"
+    printf 'USB\n' > "$dir/usb/type"
+    printf '1\n' > "$dir/usb/online"
     printf 'Battery\n' > "$dir/BAT0/type"
     printf 'Mains\n' > "$dir/AC0/type"
     printf '9\n' > "$dir/BAT0/capacity"
     printf 'Discharging\n' > "$dir/BAT0/status"
     printf '0\n' > "$dir/AC0/online"
     [[ "$(POWER_SUPPLY_DIR="$dir" discharging_capacity)" == 9 ]] || { rm -rf "$dir"; return 1; }
+    printf '%s\n' "$CRITICAL_LEVEL" > "$dir/BAT0/capacity"
+    local rc=0
+    POWER_SUPPLY_DIR="$dir" countdown 0 quiet test test || rc=$?
+    [[ "$rc" == 3 ]] || { rm -rf "$dir"; return 1; }
     # The adapter's online flag wins while the battery still reports Discharging.
     printf '1\n' > "$dir/AC0/online"
     if POWER_SUPPLY_DIR="$dir" discharging_capacity >/dev/null; then rm -rf "$dir"; return 1; fi

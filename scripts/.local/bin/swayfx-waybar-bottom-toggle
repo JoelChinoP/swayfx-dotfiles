@@ -1,17 +1,47 @@
 #!/usr/bin/env bash
 # Toggle the bottom Waybar dock (kill if running, start if not).
 #
-# Reviewed: 2026-05-13
+# Verified against: waybar(5), pgrep(1), flock(1)
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 IFS=$'\n\t'
 
-config="$HOME/.config/waybar/bottom.jsonc"
-style="$HOME/.config/waybar/bottom.css"
+export PATH="$HOME/.local/bin:$PATH"
+dir="$HOME/.config/waybar"
+state="${XDG_RUNTIME_DIR:?}/waybar.${SWAYSOCK##*/}"
+exec 9>"$state.lock"
+flock 9
 
-if pgrep -f "waybar.*bottom\.jsonc" > /dev/null 2>&1; then
-    pkill -f "waybar.*bottom\.jsonc"
+bar_pid() {
+    local pid
+    local -a argv
+    while read -r pid; do
+        mapfile -d '' -t argv < "/proc/$pid/cmdline" || continue
+        if [[ "${argv[1]:-}" == -c && "${argv[2]:-}" == "$dir/$1.jsonc" ]]; then
+            printf '%s\n' "$pid"
+            return
+        fi
+    done < <(pgrep -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -x waybar)
+}
+
+reload_bar() {
+    local pid
+    pid="$(bar_pid "$1")"
+    if [[ -n "$pid" ]] && kill -USR2 "$pid" 2>/dev/null; then return; fi
+    waybar -c "$dir/$1.jsonc" -s "$dir/$1.css" 9>&- >/dev/null 2>&1 &
+}
+
+if [[ "${1:-}" == --reload ]]; then
+    reload_bar top
+    if [[ ! -e "$state.hidden" ]]; then reload_bar bottom; fi
 else
-    nohup waybar -c "$config" -s "$style" > /dev/null 2>&1 &
-    disown
+    pid="$(bar_pid bottom)"
+    if [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; then
+        : > "$state.hidden"
+        pidwait -F - <<< "$pid" || true
+    else
+        rm -f "$state.hidden"
+        reload_bar bottom
+    fi
 fi

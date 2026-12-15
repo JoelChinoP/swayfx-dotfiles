@@ -1,5 +1,5 @@
 // Verified against: waybar(5), waybar-wlr-taskbar(5), waybar-sway-scratchpad(5)
-// Reviewed: 2026-08-23
+// Reviewed: 2026-12-14
 {
   "name": "bottom",
   "layer": "top",
@@ -7,12 +7,8 @@
   "height": 64,
   "spacing": 0,
   "margin-bottom": 4,
-  // Reduce la superficie wlr-layer-shell al ancho de la píldora.
-  // Con layer:top el bar captura clicks en TODA su superficie aunque sea
-  // transparente. Estos márgenes reducen la superficie real (no solo visual)
-  // para que los clicks en los bordes pasen a las ventanas.
-  // Ajustar si el taskbar se desborda con muchas ventanas abiertas.
-  "width": 384,
+  // Start narrow to avoid intercepting clicks. GTK grows with the tasks.
+  "width": 224,
   "margin-left": 0,
   "margin-right": 0,
   "exclusive": false,
@@ -46,13 +42,13 @@
   },
   "custom/browser": {
     "format": "",
-    "on-click": "swayfx-browser",
+    "on-click": "\"$HOME/.local/bin/swayfx-browser\"",
     "tooltip": true,
     "tooltip-format": "Brave Origin"
   },
   "custom/files": {
     "format": "",
-    "on-click": "nautilus",
+    "on-click": "nautilus --new-window",
     "tooltip": true,
     "tooltip-format": "Archivos"
   },
@@ -66,14 +62,15 @@
     "format": "{icon}",
     "icon-size": 28,
     "all-outputs": false,
-    "active-first": true,
+    "active-first": false,
     "icon-theme": [
       "Papirus-Dark",
       "Papirus"
     ],
     "tooltip-format": "{name}: {title}",
     "on-click": "minimize-raise",
-    "on-click-right": "maximize",
+    // DEVIATION: SwayFX ignores set_maximized. Activate this exact handle.
+    "on-click-right": "activate",
     "on-click-middle": "close"
   },
   "sway/scratchpad": {
@@ -85,6 +82,6 @@
     ],
     "tooltip": true,
     "tooltip-format": "{app}: {title}",
-    "on-click": "swaymsg scratchpad show"
+    "on-click-release": "~/.local/bin/swayfx-placement-daemon --restore-hidden"
   }
 }

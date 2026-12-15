@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verified against: waybar-custom(5), makoctl(1) — mako 1.11 plain-text list
-# Reviewed: 2026-06-10
+# Verified against: waybar-custom(5), makoctl(1), https://github.com/emersion/mako/blob/v1.11.0/dbus/mako.c
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -9,23 +9,36 @@ json() {
     printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' "$1" "$2" "$3"
 }
 
-notification_count() {
-    local list count
-
-    # mako >= 1.10 dropped JSON output: `makoctl list` prints plain text
-    # with one "Notification <id>: <summary>" header per entry.
-    list="$(makoctl list 2>/dev/null || true)"
-    [[ -n "$list" ]] || {
-        printf '0'
-        return 0
-    }
-
-    count="$(grep -cE '^Notification [0-9]+:' <<< "$list" 2>/dev/null || true)"
-    printf '%s' "${count:-0}"
+notifications() {
+    busctl --user --json=short call org.freedesktop.Notifications \
+        /fr/emersion/Mako fr.emersion.Mako ListNotifications
 }
 
+if [[ "${1:-}" == --activate ]]; then
+    id="${2:?missing notification ID}"
+    [[ "$id" =~ ^[0-9]+$ ]] || exit 2
+    entry="$(notifications | jq -r --argjson id "$id" '
+        .data[0][] | select(.id.data == $id) | .["desktop-entry"].data // empty')"
+    # Ghostty's native action selects its surface, but GTK can leave its
+    # window unfocused on SwayFX. Keep native actions for all other apps.
+    if [[ "$entry" == com.mitchellh.ghostty ]]; then
+        makoctl invoke -n "$id" || true
+    fi
+    makoctl dismiss -n "$id" || true
+    [[ -n "$entry" ]] || exit 0
+    # Never interpolate a notification string into IPC or guess between windows.
+    target="$(swaymsg -t get_tree | jq -r --arg app "$entry" '
+        [recurse(.nodes[]?, .floating_nodes[]?)
+         | select(.app_id == $app or .window_properties.class == $app)]
+        | if length == 1 then .[0].id else empty end')"
+    if [[ "$target" =~ ^[0-9]+$ ]]; then
+        swaymsg "[con_id=$target] focus" >/dev/null
+    fi
+    exit 0
+fi
+
 if ! command -v makoctl >/dev/null 2>&1; then
-    json "\\uf0f3" "off" "makoctl no esta disponible"
+    json "\\uf0f3" "off" "makoctl no está disponible"
     exit 0
 fi
 
@@ -34,8 +47,10 @@ modes="$(makoctl mode 2>/dev/null || true)"
 if printf '%s\n' "$modes" | grep -qx 'do-not-disturb'; then
     json "\\uf1f6" "dnd" "No molestar activado"
 else
-    count="$(notification_count)"
-    if [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]]; then
+    count="$(notifications 2>/dev/null | jq -r '.data[0] | length' || true)"
+    if [[ "$count" == 1 ]]; then
+        json "\\uf0f3 1" "has-notifications" "1 notificación"
+    elif [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]]; then
         json "\\uf0f3 $count" "has-notifications" "$count notificaciones"
     else
         json "\\uf0f3" "default" "Sin notificaciones pendientes"

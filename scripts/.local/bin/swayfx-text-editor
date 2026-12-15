@@ -6,7 +6,7 @@
 # Ctrl+T is only sent after Sway confirms an editor window has focus, so the
 # keystroke can never land in another app.
 # Verified against: gnome-text-editor --help, sway-ipc(7), wtype(1)
-# Reviewed: 2026-11-08
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 
@@ -14,19 +14,21 @@ app_id="org.gnome.TextEditor"
 
 (( $# == 0 )) || exec gnome-text-editor "$@"
 
-focused_app() {
-    swaymsg -t get_tree | jq -r '.. | objects | select(.focused? == true) | .app_id // empty'
-}
-
-con_id="$(swaymsg -t get_tree | jq -r --arg a "$app_id" \
-    'first(.. | objects | select(.app_id? == $a and (.pid? // 0) > 0) | .id) // empty')"
+con_id="$(swaymsg -t get_tree | jq -r --arg a "$app_id" '
+    def tree: recurse(.nodes[]?, .floating_nodes[]?);
+    [tree | select(.type == "workspace") as $ws
+     | ($ws | any(tree; .focused)) as $here
+     | $ws | tree | select(.app_id == $a and .pid > 0)
+     | {id, rank: [.focused, $here, .visible, ($ws.name != "__i3_scratch")]}]
+    | max_by(.rank).id // empty')"
 
 [[ -n "$con_id" ]] || exec gnome-text-editor
 
 swaymsg "[con_id=$con_id] focus" >/dev/null
 
 for _ in {1..20}; do
-    if [[ "$(focused_app)" == "$app_id" ]]; then
+    if swaymsg -t get_tree | jq -e --argjson id "$con_id" --arg app "$app_id" \
+        'any(recurse(.nodes[]?, .floating_nodes[]?); .focused and .id == $id and .app_id == $app)' >/dev/null; then
         wtype -M ctrl -k t -m ctrl
         exit 0
     fi

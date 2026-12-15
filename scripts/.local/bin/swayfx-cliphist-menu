@@ -6,7 +6,7 @@
 # Verified against: cliphist(1) 0.7, fuzzel(1) 1.15 --dmenu (rofi icon
 #   protocol, --with-nth/--accept-nth, custom-N exit codes), wl-copy(1),
 #   wtype(1), https://github.com/sentriz/cliphist/blob/master/contrib/cliphist-fuzzel-img
-# Reviewed: 2026-11-07
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -106,18 +106,23 @@ image_ext() {
     esac
 }
 
+focused_window() {
+    swaymsg -t get_tree | jq -r 'recurse(.nodes[]?, .floating_nodes[]?)
+        | select(.focused and (.app_id or .window)) | [.id, .app_id] | @tsv'
+}
+
 paste() {
-    local app
     sleep 0.15  # let focus return to the previous window after fuzzel closes
-    app="$(swaymsg -t get_tree | jq -r '.. | objects | select(.focused? == true) | .app_id // empty' | head -n1 || true)"
+    [[ -n "$target" && "$(focused_window)" == "$target" ]] || return 0
     # Ghostty pastes text with Ctrl+Shift+V; Ctrl+V lets TUI agents read images.
-    if [[ "$app" == com.mitchellh.ghostty ]] && ! image_ext "$1" >/dev/null; then
+    if [[ "${target#*$'\t'}" == com.mitchellh.ghostty && -z "$1" ]]; then
         wtype -M ctrl -M shift -k v -m shift -m ctrl
     else
         wtype -M ctrl -k v -m ctrl
     fi
 }
 
+target="$(focused_window || true)"
 list="$(mktemp)"
 conf="$(mktemp)"
 trap 'rm -f "$list" "$conf"' EXIT
@@ -141,8 +146,10 @@ while true; do
 
     case "$rc" in
         0)
+            # The clipboard watcher can replace the selected ID during wl-copy.
+            ext="$(image_ext "$key" || true)"
             content "$key" | wl-copy
-            paste "$key"
+            paste "$ext"
             exit 0
             ;;
         10)  # Alt+1: pin or unpin

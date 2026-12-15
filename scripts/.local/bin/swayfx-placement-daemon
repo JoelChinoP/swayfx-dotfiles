@@ -2,7 +2,7 @@
 """SwayFX window placement, focus, layout, and border policy daemon."""
 
 # Verified against: https://github.com/altdesktop/i3ipc-python, sway-ipc(7)
-# Reviewed: 2026-11-23
+# Reviewed: 2026-12-14
 
 from __future__ import annotations
 
@@ -27,20 +27,18 @@ SIDE_MARGIN = 80
 DEFAULT_FLOATING_BORDER = 3
 DEFAULT_WINDOW_WIDTH = 1000
 DEFAULT_WINDOW_HEIGHT = 600
+FLOATING_SIZES = {
+    "org.pulseaudio.pavucontrol": (780, 520),
+    "pavucontrol": (780, 520),
+    "nm-connection-editor": (780, 560),
+    "blueman-manager": (820, 560),
+}
 TERMINAL_APP_ID = "com.mitchellh.ghostty"
 MAXIMIZE_MARK_PREFIX = "_swayfx_maximize_"
 RESTORE_MARK_PREFIX = "_swayfx_restore_"
 NO_AUTOSPLIT_MARK_PREFIX = "_swayfx_no_autosplit_"
 NO_PLACE_MARK = "_swayfx_no_place"
 FOCUS_MARK_PREFIX = "_swayfx_focus_"
-
-# Anything at or below this size is treated as a dialog/confirmation
-# popup: sway already centers it (over its parent for transient
-# windows), so the cascade must not relocate it. Wayland toplevels do
-# not expose their parent in the tree, so size is the only reliable
-# signal; X11 windows additionally expose transient_for.
-DIALOG_MAX_WIDTH = 700
-DIALOG_MAX_HEIGHT = 500
 
 # App IDs / WM classes that should be auto-maximized when they open.
 AUTO_MAXIMIZE_APP_IDS = frozenset({
@@ -60,7 +58,8 @@ AUTO_MAXIMIZE_WM_CLASSES = frozenset({
 
 class CascadeState:
     def __init__(self) -> None:
-        self.index = 0
+        self.indices = {}
+        self.pending = set()
         self.formatted_titles = {}
         self.desktop_focused = None
 
@@ -198,14 +197,11 @@ def set_friendly_title(con) -> None:
 
 def is_dialog(con) -> bool:
     props = getattr(con, "ipc_data", {}).get("window_properties") or {}
-    if props.get("transient_for"):
-        return True
-    rect = getattr(con, "rect", None)
-    if rect is None:
-        return False
     return (
-        0 < rect.width <= DIALOG_MAX_WIDTH
-        and 0 < rect.height <= DIALOG_MAX_HEIGHT
+        bool(props.get("transient_for"))
+        or props.get("window_type") in ("dialog", "utility", "splash")
+        or props.get("window_role") == "pop-up"
+        or getattr(con, "name", "") == "Picture-in-Picture"
     )
 
 
@@ -215,25 +211,57 @@ def should_auto_maximize(con) -> bool:
     return app_id in AUTO_MAXIMIZE_APP_IDS or wm_class in AUTO_MAXIMIZE_WM_CLASSES
 
 
-def workspace_for(con, conn):
-    try:
-        ws = con.workspace()
-        if ws is not None:
-            return ws
-    except Exception:
-        pass
-    focused = conn.get_tree().find_focused()
-    return focused.workspace() if focused else None
+def checked_command(con, command: str) -> int:
+    for reply in con.command(command):
+        if not reply.success:
+            print(f"swayfx-placement-daemon: {reply.error}", file=sys.stderr)
+            return 1
+    return 0
 
 
-def maximize_window(conn, con) -> None:
+def maximize_window(con, remember=False) -> int:
     # Tiling does the real maximizing: with smart_gaps the lone tiled
     # window fills the area below the bar, cannot be dragged around and
     # receives the xdg maximized state (CSD clients drop their borders).
     # Additional maximized windows join the tiling tree (fibonacci).
-    con.command(
-        f"mark --add {MAXIMIZE_MARK_PREFIX}{con.id}, floating disable, "
-        f"border none, shadows disable"
+    mark = f"{MAXIMIZE_MARK_PREFIX}{con.id}"
+    if remember:
+        r = con.rect
+        mark += f"_{r.x}_{r.y}_{r.width}_{r.height}"
+    # Minimize temporarily floats a tiled container; retain its saved rect.
+    prefix = "" if is_maximized(con) else f"mark --add {mark}, "
+    return checked_command(con, prefix + "floating disable, border none, shadows disable")
+
+
+def restore_geometry(con) -> str:
+    area = con.workspace().rect
+    prefix = f"{MAXIMIZE_MARK_PREFIX}{con.id}_"
+    for mark in maximize_marks(con):
+        if not mark.startswith(prefix):
+            continue
+        try:
+            x, y, width, height = map(int, mark[len(prefix):].split("_"))
+        except ValueError:
+            continue
+        if width <= 0 or height <= 0:
+            continue
+        width, height = min(width, area.width), min(height, area.height)
+        x = max(area.x, min(x, area.x + area.width - width))
+        y = max(area.y, min(y, area.y + area.height - height))
+        return f"resize set {width} {height}, move absolute position {x} {y}"
+    return (f"resize set {min(DEFAULT_WINDOW_WIDTH, area.width)} "
+            f"{min(DEFAULT_WINDOW_HEIGHT, area.height)}, move position center")
+
+
+def toggle_maximize(con) -> int:
+    if not is_window(con):
+        return 0
+    if is_floating(con) and not maximize_marks(con):
+        return maximize_window(con, remember=True)
+    # The intent distinguishes a manual restore from scratchpad minimization.
+    return checked_command(
+        con, f"mark --add {RESTORE_MARK_PREFIX}{con.id}, floating enable, "
+        f"border pixel {DEFAULT_FLOATING_BORDER}, {restore_geometry(con)}"
     )
 
 
@@ -260,43 +288,26 @@ def autosplit(con) -> None:
         con.command(target)
 
 
-def safe_position_for(con, conn) -> Optional[tuple[int, int]]:
-    ws = workspace_for(con, conn)
-    if ws is None:
-        return None
-
+def safe_position_for(ws, width, height) -> tuple[int, int]:
     rect = ws.rect
-    width = max(getattr(con.rect, "width", 0) or DEFAULT_WINDOW_WIDTH, 1)
-    height = max(getattr(con.rect, "height", 0) or DEFAULT_WINDOW_HEIGHT, 1)
+    margin_x = min(SIDE_MARGIN, (rect.width - width) // 2)
+    margin_y = min(SIDE_MARGIN, (rect.height - height) // 2)
+    min_x = rect.x + margin_x
+    min_y = rect.y + margin_y
+    max_x = rect.x + rect.width - margin_x - width
+    max_y = rect.y + rect.height - margin_y - height
 
-    min_x = rect.x + SIDE_MARGIN
-    min_y = rect.y + SIDE_MARGIN
-    max_x = rect.x + rect.width - SIDE_MARGIN - width
-    max_y = rect.y + rect.height - SIDE_MARGIN - height
-
-    if max_x < min_x:
-        max_x = min_x
-    if max_y < min_y:
-        max_y = min_y
-
-    x = min_x + (state.index * CASCADE_STEP)
-    y = min_y + (state.index * CASCADE_STEP)
+    index = state.indices.get(ws.id, 0)
+    x = min_x + (index * CASCADE_STEP)
+    y = min_y + (index * CASCADE_STEP)
 
     if x > max_x or y > max_y:
-        state.index = 0
+        index = 0
         x = min_x
         y = min_y
 
-    state.index += 1
+    state.indices[ws.id] = index + 1
     return x, y
-
-
-def place_floating_window(conn, con) -> None:
-    pos = safe_position_for(con, conn)
-    if pos is None:
-        return
-    x, y = pos
-    con.command(f"move absolute position {x} {y}")
 
 
 def visible_workspace_windows(ws) -> list:
@@ -324,9 +335,7 @@ def record_focus(con) -> None:
     # Hidden marks share history with one-shot helpers and survive daemon reloads.
     commands = [f"unmark {mark}" for mark in focus_marks(con)]
     commands.append(f"mark --add {FOCUS_MARK_PREFIX}{con.id}_{time.monotonic_ns()}")
-    for reply in con.command(", ".join(commands)):
-        if not reply.success:
-            print(f"swayfx-placement-daemon: {reply.error}", file=sys.stderr)
+    checked_command(con, ", ".join(commands))
 
 
 def last_focus_time(con) -> int:
@@ -359,10 +368,13 @@ def focus_workspace_window(conn, direction: Optional[int] = None) -> int:
         target = windows[(index + direction) % len(windows)]
     if target.id == focused.id:
         return 0
-    for reply in target.command("focus"):
-        if not reply.success:
-            print(f"swayfx-placement-daemon: {reply.error}", file=sys.stderr)
-            return 1
+    return checked_command(target, "focus")
+
+
+def restore_hidden(tree) -> int:
+    for ws in walk(tree):
+        if ws.type == "workspace" and ws.name == "__i3_scratch" and ws.floating_nodes:
+            return checked_command(ws.floating_nodes[0], "scratchpad show")
     return 0
 
 
@@ -416,28 +428,36 @@ def update_borders(conn, tree=None) -> None:
 
 
 def on_window_new(conn, event) -> None:
-    time.sleep(0.08)
-    tree = conn.get_tree()
-    con = find_by_id(tree, event.container.id) or event.container
-    if not is_window(con):
-        return
-    set_friendly_title(con)
-    set_terminal_opacity(con)
+    # The event predates native float detection; the fresh tree includes it.
+    con = find_by_id(conn.get_tree(), event.container.id)
+    if con is not None:
+        place_new(con)
 
-    # Auto-maximize only on window::new so that swayfx-maximize restores
-    # are not re-maximized by the window::floating event they trigger.
-    if should_auto_maximize(con) and not is_maximized(con):
-        maximize_window(conn, con)
-        update_borders(conn)
-        return
 
-    update_borders(conn, tree=tree)
+def place_new(con, opening=False) -> None:
+    state.pending.discard(con.id)
+    if (is_floating(con) != opening or has_mark(con, NO_PLACE_MARK) or is_maximized(con)
+            or is_scratchpad_window(con) or con.fullscreen_mode):
+        return
+    ws = con.workspace()
+    if not is_window(con) or not ws or ws.rect.width <= 0 or ws.rect.height <= 0:
+        state.pending.add(con.id)  # Retry on title/focus, never block the IPC loop.
+        return
+    if is_dialog(con):
+        checked_command(con, "floating enable")
+    elif should_auto_maximize(con):
+        maximize_window(con)
+    else:
+        width, height = FLOATING_SIZES.get(
+            con.app_id, (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT)
+        )
+        width, height = min(width, ws.rect.width), min(height, ws.rect.height)
+        x, y = safe_position_for(ws, width, height)
+        checked_command(con, f"floating enable, resize set {width} {height}, "
+                             f"move absolute position {x} {y}")
 
 
 def on_window_floating(conn, event) -> None:
-    # Placement lives here; auto-maximize does NOT — firing it here would
-    # re-maximize the browser whenever swayfx-maximize issues 'floating enable'.
-    time.sleep(0.08)
     tree = conn.get_tree()
     windows = fresh_event_windows(tree, event.container)
 
@@ -448,8 +468,10 @@ def on_window_floating(conn, event) -> None:
         update_borders(conn, tree=tree)
         return
 
-    restored = []
     for con in windows:
+        # Only the event snapshot retains the opening mark, not native dialogs.
+        if has_mark(event.container, "_swayfx_opening"):
+            place_new(con, opening=True)
         set_terminal_opacity(con)
         if not is_floating(con):
             # Window just joined the tiling area: no focus event fires after
@@ -463,37 +485,23 @@ def on_window_floating(conn, event) -> None:
         if restore_intents:
             for mark in restore_intents + maximize_marks(con):
                 con.command(f"unmark {mark}")
-            restored.append(con)
             continue
-        if is_maximized(con):
-            # Minimize also floats a tiled window. Keep its maximize state
-            # while it lives in scratchpad so focus-on-show can restore it.
-            if not is_scratchpad_window(con):
-                for mark in maximize_marks(con):
-                    con.command(f"unmark {mark}")
-            continue
-        if not has_mark(con, NO_PLACE_MARK) and not is_dialog(con):
-            place_floating_window(conn, con)
+        # Minimize also floats tiled windows. Keep their saved rect until shown.
+        if is_maximized(con) and not is_scratchpad_window(con):
+            for mark in maximize_marks(con):
+                con.command(f"unmark {mark}")
 
     update_borders(conn, tree=tree)
-    for con in restored:
-        # Border policy changes the content rect; finalize the requested
-        # outer size and center only after that policy has been applied.
-        con.command(
-            f"resize set {DEFAULT_WINDOW_WIDTH} {DEFAULT_WINDOW_HEIGHT}, "
-            "move position center"
-        )
 
 
 def on_focus(conn, event) -> None:
-    # Always raise on focus — the is_floating check on event.container
-    # can be stale; raising a tiled window is a safe no-op in Sway.
-    try:
-        event.container.command("raise")
-    except Exception:
-        pass
     tree = conn.get_tree()
-    record_focus(find_by_id(tree, event.container.id))
+    con = find_by_id(tree, event.container.id)
+    # The temporary tab staging marks may already be gone from the live tree.
+    if con and not any(m.startswith(NO_AUTOSPLIT_MARK_PREFIX) for m in event.container.marks):
+        if con.id in state.pending:
+            place_new(con)
+        record_focus(con)
     focused = tree.find_focused()
     if (
         focused is not None
@@ -502,21 +510,11 @@ def on_focus(conn, event) -> None:
         and is_maximized(focused)
         and not restore_intent_marks(focused)
     ):
-        maximize_window(conn, focused)
+        maximize_window(focused)
         update_borders(conn)
         return
     autosplit(focused)
     update_borders(conn, tree=tree)
-
-
-def on_fullscreen_mode(conn, event) -> None:
-    con = event.container
-    if getattr(con, "fullscreen_mode", 0):
-        try:
-            con.command("raise")
-        except Exception:
-            pass
-    update_borders(conn)
 
 
 def on_layout_event(conn, _event) -> None:
@@ -532,10 +530,13 @@ def on_binding(conn, event) -> None:
 def on_window_title(conn, event) -> None:
     con = find_by_id(conn.get_tree(), event.container.id)
     if con is not None and is_window(con):
+        if con.id in state.pending:
+            place_new(con)
         set_friendly_title(con)
 
 
 def on_window_close(conn, event) -> None:
+    state.pending.discard(event.container.id)
     state.formatted_titles.pop(event.container.id, None)
     update_borders(conn)
 
@@ -573,7 +574,7 @@ def reconcile_maximize_marks(conn, tree=None) -> None:
                 if not is_maximized(con):
                     con.command(f"mark --add {MAXIMIZE_MARK_PREFIX}{con.id}")
                 if getattr(con, "focused", False):
-                    maximize_window(conn, con)
+                    maximize_window(con)
             else:
                 for mark in marks:
                     con.command(f"unmark {mark}")
@@ -593,10 +594,9 @@ def set_workspace_tabbed(conn) -> None:
     if focused is None or not is_window(focused):
         return
 
-    if not is_maximized(focused):
-        focused.command(f"mark --add {MAXIMIZE_MARK_PREFIX}{focused.id}")
     if is_floating(focused):
-        focused.command("floating disable")
+        if maximize_window(focused, remember=True):
+            return
 
     focused = find_by_id(conn.get_tree(), focused.id)
     ws = focused.workspace() if focused else None
@@ -756,6 +756,17 @@ def self_test() -> None:
     assert not is_maximized(floating_child)
     assert fresh_event_windows(fresh_tree, stale_wrapper) == [tiled]
     assert maximize_marks(tiled) == [f"{MAXIMIZE_MARK_PREFIX}42"]
+    workspace.rect = Stub(x=0, y=32, width=1280, height=688)
+    tiled.workspace = lambda: workspace
+    assert restore_geometry(tiled) == "resize set 1000 600, move position center"
+    tiled.marks = ["_swayfx_maximize_42_-200_800_790_590"]
+    assert restore_geometry(tiled) == "resize set 790 590, move absolute position 0 130"
+    tiled.marks = ["_swayfx_maximize_42_90_110_1920_1080"]
+    assert restore_geometry(tiled) == "resize set 1280 688, move absolute position 0 32"
+    browser.type = "floating_con"
+    place_new(browser)
+    assert browser.id not in state.pending and not browser.commands
+    assert is_dialog(Stub(name="Picture-in-Picture"))
     assert restore_intent_marks(restoring) == [f"{RESTORE_MARK_PREFIX}42"]
     assert is_scratchpad_window(minimized)
     assert has_tabbed_parent(tabbed_child)
@@ -905,16 +916,21 @@ def main() -> int:
         self_test()
         return 0
     if sys.argv[1:] not in (
-        [], ["--tabbed"], ["--focus-next"], ["--focus-prev"], ["--focus-back"]
+        [], ["--tabbed"], ["--focus-next"], ["--focus-prev"], ["--focus-back"],
+        ["--maximize"], ["--restore-hidden"]
     ):
         print(
             "usage: swayfx-placement-daemon "
-            "[--tabbed|--focus-next|--focus-prev|--focus-back|--self-test]",
+            "[--tabbed|--focus-next|--focus-prev|--focus-back|--maximize|--restore-hidden|--self-test]",
             file=sys.stderr,
         )
         return 2
 
     conn = i3ipc.Connection()
+    if sys.argv[1:] == ["--maximize"]:
+        return toggle_maximize(conn.get_tree().find_focused())
+    if sys.argv[1:] == ["--restore-hidden"]:
+        return restore_hidden(conn.get_tree())
     if sys.argv[1:] == ["--focus-back"]:
         return focus_workspace_window(conn)
     if sys.argv[1:] in (["--focus-next"], ["--focus-prev"]):
@@ -930,12 +946,12 @@ def main() -> int:
     conn.on("window::floating", on_window_floating)
     conn.on("window::focus", on_focus)
     conn.on("binding", on_binding)
-    conn.on("window::fullscreen_mode", on_fullscreen_mode)
+    conn.on("window::fullscreen_mode", on_layout_event)
+    conn.on("workspace::empty", lambda _, e: state.indices.pop(e.current.id, None))
     conn.on("tick", on_tick)
     # window::move was dropped from the triggers: it duplicated the focus
     # event in practice and each handler costs a full get_tree round-trip.
-    for event_name in ("workspace::focus",):
-        conn.on(event_name, on_layout_event)
+    conn.on("workspace::focus", on_layout_event)
 
     update_borders(conn)
     conn.main()

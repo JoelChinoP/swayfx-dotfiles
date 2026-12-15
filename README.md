@@ -52,6 +52,18 @@ containing `wlr/taskbar` icons plus the scratchpad counter when needed.
 - Boost is enabled on AC and disabled on battery; `asusd` limits charging to 92%.
 - Low battery: 10% warns and sleeps after a 2-minute countdown, 9–6% notify,
   5% raises an alarm and hibernates. Connecting the charger cancels pending actions.
+- Brave Origin and Dev share video flags but have independent preferences.
+  In each profile, enable Memory Saver in `brave://settings/performance` and
+  disable background apps in `brave://settings/system`. Use `Shift+Esc` to
+  sort tasks by CPU and `brave://discards` to inspect inactive tabs.
+- `swayfx-browser` loads the local **YouTube Hardware Codecs** extension in
+  both profiles at startup. It hides AV1 from YouTube's playback checks on
+  Vega 8, leaving VP9, H.264 and audio untouched. Fully quit and reopen each
+  browser via the launcher after deployment. In YouTube's **Stats for nerds**,
+  check for `vp09` or `avc1` instead of `av01`. An AV1-only quality may be
+  unavailable. To revert, remove the `--load-extension` line and restart.
+- Vesktop: close to tray to stay connected, or use `Ctrl+Q` in the main
+  window or **Quit** from the tray to exit, including during a call.
 
 ## How it gets installed
 
@@ -216,7 +228,7 @@ written and tested, the legacy files will be removed.
 | release left `Mod`     | Open/close fuzzel launcher          |
 | `Mod+Shift+e`          | Open file manager                   |
 | `Mod+q`                | Close window                        |
-| `Mod+f`                | Maximize/restore                    |
+| `Mod+f`                | Tile/restore previous floating size and position |
 | `Mod+Shift+f`          | Toggle fullscreen                   |
 | `Mod+w`                | Join/use tabbed workspace layout    |
 | `Alt+Tab`              | Toggle with the last-used window in this workspace |
@@ -241,9 +253,19 @@ backwards in creation order and wraps. Sway exits an obstructing fullscreen
 window when focusing another one.
 
 Bottom-bar taskbar clicks: **left** = minimize/restore, **right** =
-maximize, **middle** = close. Hidden windows are summarized by a global
-scratchpad counter; hover lists their titles and clicking restores/cycles
-one from any workspace/output.
+activate that window, **middle** = close. Use `Mod+f` to maximize.
+The global scratchpad counter lists hidden windows on hover. Releasing
+the button restores one without hiding a previously restored window.
+`Mod+Shift+b` toggles the bottom bar; the choice survives a Sway reload.
+
+Click the clock to toggle the calendar. Escape, an outside click or a
+workspace change closes it. Right-click the touchpad indicator to restore
+automatic control by the external mouse.
+
+A notification click invokes the application's default action. For passive
+notifications with a desktop entry, the helper focuses a matching window
+only when unique. Ghostty also gets this fallback after its native surface
+action. Critical battery alerts remain visible in Do Not Disturb.
 
 ## Ghostty clipboard workaround
 

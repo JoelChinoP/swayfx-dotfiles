@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Verified against: grim(1), slurp(1), satty(1), wl-copy(1)
-# Reviewed: 2026-05-12
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 IFS=$'\n\t'
 
 mode="${1:-area}"
+if [[ "$mode" == edit && -n "${2:-}" ]]; then
+    exec satty --filename "$2"
+fi
 
 pictures_dir="$HOME/Pictures"
 if command -v xdg-user-dir >/dev/null 2>&1; then
@@ -13,7 +16,7 @@ if command -v xdg-user-dir >/dev/null 2>&1; then
 fi
 mkdir -p "$pictures_dir/Screenshots"
 
-timestamp="$(date +%Y%m%d-%H%M%S)"
+timestamp="$(date +%Y%m%d-%H%M%S-%N)"
 file="$pictures_dir/Screenshots/screenshot-$timestamp.png"
 
 notify() {
@@ -58,9 +61,10 @@ case "$mode" in
         capture_area "$tmp"
         if command -v satty >/dev/null 2>&1; then
             if satty --filename "$tmp" --output-filename "$file"; then
+                rm -f "$tmp"
+                [[ -s "$file" ]] || exit 0
                 copy_image "$file"
                 notify "Guardada en $file"
-                rm -f "$tmp"
             else
                 mv "$tmp" "$file"
                 copy_image "$file"

@@ -1,5 +1,5 @@
 # Verified against: mako(5)
-# Reviewed: 2026-05-11
+# Reviewed: 2026-12-14
 
 font=Inter 12
 background-color=#0e0e10
@@ -19,7 +19,21 @@ icons=1
 anchor=top-right
 # Refresh the waybar custom/notifications module (signal 1) the moment a
 # notification arrives; its polling interval is just a dismiss fallback.
-on-notify=exec pkill -RTMIN+1 waybar
+on-notify=exec pkill -RTMIN+1 -u "$(id -u)" --env "SWAYSOCK=$SWAYSOCK" -x waybar
+# Keep the activation token tied to the actual pointer event.
+on-button-left=invoke-default-action
+on-touch=invoke-default-action
+on-button-right=dismiss
+
+# Only use a desktop-entry fallback when there is no native action, or
+# when Ghostty needs compositor focus in addition to its surface action.
+[!actionable]
+on-button-left=exec ~/.local/bin/swayfx-waybar-notifications --activate "$id"
+on-touch=exec ~/.local/bin/swayfx-waybar-notifications --activate "$id"
+
+[desktop-entry="com.mitchellh.ghostty"]
+on-button-left=exec ~/.local/bin/swayfx-waybar-notifications --activate "$id"
+on-touch=exec ~/.local/bin/swayfx-waybar-notifications --activate "$id"
 
 [urgency=critical]
 border-color=#f38ba8
@@ -27,3 +41,6 @@ default-timeout=0
 
 [mode=do-not-disturb]
 invisible=1
+
+[mode=do-not-disturb app-name="Batería" urgency=critical]
+invisible=0

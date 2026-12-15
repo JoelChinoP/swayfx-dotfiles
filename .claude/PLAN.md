@@ -900,7 +900,6 @@ blur                 disable
 for_window [app_id="com.mitchellh.ghostty"]    blur enable
 for_window [app_id="com.mitchellh.ghostty"]    blur_passes 3
 for_window [app_id="com.mitchellh.ghostty"]    blur_radius 5
-for_window [app_id="com.mitchellh.ghostty"]    opacity set 0.85
 # The placement daemon switches tiled/tabbed Ghostty to 1.0 so its native
 # title strip is opaque, then restores 0.85 when it returns to floating.
 
@@ -920,15 +919,19 @@ exec_always ~/.local/bin/swayfx-daemon-watch --replace ~/.local/bin/swayfx-place
 # Uses only modes advertised by swaymsg -t get_outputs.
 exec_always sh -c 'sleep 1; exec "$HOME/.local/bin/swayfx-refresh-rate" --once'
 exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-refresh-rate --watch
+# Refresh is per compositor; battery policy has a single per-user lock.
+exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-battery-alert --watch
 
 # === "Desktop-like" behavior ===
 # DEVIATION: upstream marks scratchpad_minimize as experimental.
 # We enable it because it is the only way to get true minimize-from-CSD.
 # If quirks appear, disable it and accept activation without minimize.
 scratchpad_minimize  enable
-for_window [app_id=".*"] floating enable, resize set 1000 600
-for_window [class=".*"] floating enable
-# Brave is auto-maximized by swayfx-placement-daemon on window::new.
+# See sway/config for the guarded first-frame rule: float ordinary windows
+# before drawing, skip marked tiles on reload and cascade on window::floating.
+for_window [window_type="dialog"] floating enable
+for_window [window_role="pop-up"] floating enable
+for_window [title="Picture-in-Picture"] floating enable, sticky enable
 
 bindsym $mod+m            move scratchpad
 bindsym $mod+Shift+m      scratchpad show
@@ -944,9 +947,7 @@ bindsym $mod+Tab          workspace back_and_forth
 bindsym $mod+Shift+b      exec ~/.local/bin/swayfx-waybar-bottom-toggle
 
 # === Two waybars ===
-exec_always pkill -x waybar; \
-  waybar -c ~/.config/waybar/top.jsonc    -s ~/.config/waybar/top.css & \
-  waybar -c ~/.config/waybar/bottom.jsonc -s ~/.config/waybar/bottom.css &
+exec_always ~/.local/bin/swayfx-waybar-bottom-toggle --reload
 
 # Outputs are intentionally not hardcoded.
 # Discover with:  swaymsg -t get_outputs
@@ -1011,8 +1012,9 @@ bottom-bar group surfaces:
 }
 window#waybar { background: #000000; color: #cdd6f4; }
 
-#workspaces button             { color: #6c7086; border-radius: 14px; }
-#workspaces button.active      { background: #89b4fa; color: #1e1e2e; }
+#workspaces button             { color: #cdd6f4; border-radius: 14px; }
+#workspaces button.empty       { color: #6c7086; }
+#workspaces button.focused     { background: #89b4fa; color: #1e1e2e; }
 #workspaces button.urgent      { background: #f38ba8; color: #1e1e2e; }
 #battery.warning   { color: #f9e2af; }
 #battery.critical  { color: #f38ba8; }
@@ -1025,6 +1027,7 @@ window#waybar { background: #000000; color: #cdd6f4; }
   "layer":         "top",
   "position":      "bottom",
   "height":        64,
+  "width":         224,
   "spacing":       0,
   "margin-bottom": 4,
   "exclusive":     false,
@@ -1044,19 +1047,19 @@ window#waybar { background: #000000; color: #cdd6f4; }
 
   "custom/terminal": { "format": "", "on-click": "ghostty",
                         "tooltip": true, "tooltip-format": "Terminal" },
-  "custom/browser":  { "format": "", "on-click": "swayfx-browser",
+  "custom/browser":  { "format": "", "on-click": "\"$HOME/.local/bin/swayfx-browser\"",
                         "tooltip": true, "tooltip-format": "Brave Origin" },
-  "custom/files":    { "format": "", "on-click": "nautilus",
+  "custom/files":    { "format": "", "on-click": "nautilus --new-window",
                         "tooltip": true, "tooltip-format": "Archivos" },
   "wlr/taskbar": {
     "format":          "{icon}",
     "icon-size":       28,
     "all-outputs":     false,
-    "active-first":    true,
+    "active-first":    false,
     "icon-theme":      ["Papirus-Dark", "Papirus"],
     "tooltip-format":  "{name}: {title}",
     "on-click":        "minimize-raise",
-    "on-click-right":  "maximize",
+    "on-click-right":  "activate",
     "on-click-middle": "close"
   },
   "sway/scratchpad": {
@@ -1065,7 +1068,7 @@ window#waybar { background: #000000; color: #cdd6f4; }
     "show-empty":     false,
     // Global across all Sway workspaces and outputs.
     "tooltip-format": "{app}: {title}",
-    "on-click":       "swaymsg scratchpad show"
+    "on-click-release": "~/.local/bin/swayfx-placement-daemon --restore-hidden"
   }
 }
 ```
@@ -1078,16 +1081,15 @@ window#waybar { background: #000000; color: #cdd6f4; }
     border: none; min-height: 0; }
 window#waybar { background: transparent; }
 
-#launchers, #windows { margin: 8px 3px; padding: 0 6px; border-radius: 26px; }
+#launchers, #windows { margin: 8px 5px; padding: 0 6px; border-radius: 26px; }
+#windows { border: none; padding: 0; box-shadow: inset 0 0 0 1px @border; }
 #custom-terminal, #custom-browser, #custom-files, #custom-editor {
   background: transparent; border: none; margin: 0 3px; padding: 0 4px;
 }
 #taskbar, #scratchpad { background: transparent; border: none; margin: 0; }
-#taskbar { padding: 0 2px; }
-#scratchpad { padding: 0 8px; }
-#taskbar button { margin: 4px; padding: 4px; border-radius: 26px; background: transparent; border: 1px solid transparent; }
-#taskbar button.active { background: rgba(255, 255, 170, 0.15); }
-#taskbar button.fullscreen, #taskbar button.maximized { border-color: #a6e3a1; }
+#scratchpad { padding: 0 12px; }
+#taskbar button { margin: 5px 4px; padding: 4px; border-radius: 26px; background: transparent; border: 1px solid transparent; }
+#taskbar button.fullscreen, #taskbar button.active { background: alpha(@accent, 0.15); border-color: @accent; }
 #taskbar button.minimized { opacity: 0.65; }
 ```
 

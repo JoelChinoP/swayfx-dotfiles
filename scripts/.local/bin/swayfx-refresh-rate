@@ -2,7 +2,7 @@
 # Switch native display refresh rates by power source inside Sway.
 #
 # Verified against: sway-output(5), swaymsg(1), Linux power_supply sysfs
-# Reviewed: 2026-05-16
+# Reviewed: 2026-12-14
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -17,6 +17,7 @@ has_ac_power() {
 
     for supply in /sys/class/power_supply/*; do
         [[ -r "$supply/type" && -r "$supply/online" ]] || continue
+        [[ -r "$supply/scope" && "$(<"$supply/scope")" == Device ]] && continue
         type="$(< "$supply/type")"
         online="$(< "$supply/online")"
 
@@ -135,8 +136,9 @@ apply_once() {
 }
 
 watch_power_source() {
-    local last_profile profile
+    local last_profile profile sleeper=""
 
+    trap 'if [[ -n "$sleeper" ]]; then kill "$sleeper" 2>/dev/null || true; fi; exit 0' TERM HUP
     last_profile=""
 
     while true; do
@@ -144,7 +146,10 @@ watch_power_source() {
         if [[ "$profile" != "$last_profile" ]] && apply_once; then
             last_profile="$profile"
         fi
-        sleep "$WATCH_INTERVAL"
+        sleep "$WATCH_INTERVAL" &
+        sleeper=$!
+        wait "$sleeper"
+        sleeper=""
     done
 }
 

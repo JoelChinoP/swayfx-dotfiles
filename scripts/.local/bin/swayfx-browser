@@ -2,13 +2,23 @@
 # Launch the project browser with Wayland and VA-API focused flags.
 #
 # Verified against: https://brave.com/origin/linux/ and Chromium VA-API docs
-# Reviewed: 2026-11-16
+# Reviewed: 2026-12-15
 
 set -euo pipefail
 IFS=$'\n\t'
 
 DEV_PROFILE="${HOME}/.config/BraveSoftware/Brave-Origin-Dev"
+# Resolve the Stow symlink so existing installations need no new links.
+LOCAL_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/.."
 FALLBACK_FLAGS=(--password-store=gnome-libsecret --disable-vulkan --use-angle=gl)
+FLAGS=(
+    "--load-extension=$LOCAL_DIR/share/swayfx-youtube"
+    --ozone-platform-hint=auto
+    --enable-wayland-ime
+    --force-dark-mode
+    --ignore-gpu-blocklist
+    --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks,WaylandWindowDecorations,WebUIDarkMode
+)
 
 if [[ "${1:-}" == "--dev" ]]; then
     shift
@@ -19,11 +29,7 @@ if [[ "${1:-}" == "--dev" ]]; then
         # Verified against: https://peter.sh/experiments/chromium-command-line-switches/#silent-debugger-extension-api
         --silent-debugger-extension-api
         --user-data-dir="$DEV_PROFILE"
-        --ozone-platform-hint=auto
-        --enable-wayland-ime
-        --force-dark-mode
-        --ignore-gpu-blocklist
-        --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks,WaylandWindowDecorations,WebUIDarkMode
+        "${FLAGS[@]}"
     )
     if command -v brave-origin >/dev/null 2>&1; then
         exec brave-origin "${DEV_FLAGS[@]}" "$@"
@@ -33,14 +39,6 @@ if [[ "${1:-}" == "--dev" ]]; then
     printf 'swayfx-browser: no Brave Origin browser found. Install brave-origin-bin.\n' >&2
     exit 127
 fi
-
-FLAGS=(
-    --ozone-platform-hint=auto
-    --enable-wayland-ime
-    --force-dark-mode
-    --ignore-gpu-blocklist
-    --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,AcceleratedVideoEncoder,VaapiIgnoreDriverChecks,WaylandWindowDecorations,WebUIDarkMode
-)
 
 launch_origin_release() {
     export CHROME_USER_DATA_DIR="${CHROME_USER_DATA_DIR:-$HOME/.config/BraveSoftware/Brave-Origin}"

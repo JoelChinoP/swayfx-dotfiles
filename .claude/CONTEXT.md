@@ -74,7 +74,7 @@ Mapping to SwayFX features:
 |------------------------|--------------------------------------------------------------|
 | Minimize               | `scratchpad_minimize enable` + `$mod+m`                      |
 | Minimize / restore     | `wlr/taskbar` left click (`minimize-raise`)                  |
-| Maximize               | `wlr/taskbar` right click (`maximize`)                       |
+| Maximize / restore     | `$mod+f` tiles or restores the previous floating rectangle   |
 | Fullscreen             | `$mod+Shift+f` or browser F11                                |
 | Window mode            | floating by default; maximize/tile with `$mod+f`              |
 | Close from bar         | `wlr/taskbar` middle click                                   |
@@ -138,8 +138,8 @@ Catppuccin. The project uses a neutral very-dark palette:
 - Normal icons/text use JetBrainsMono Nerd Font Propo Bold in `#cdd6f4`;
   state warnings keep their semantic colors.
 - Active workspace: `--accent` rounded background with `#1e1e2e` text.
-- Inactive workspaces use `#6c7086`; disabled state indicators use
-  `#45475a`.
+- Occupied workspaces use normal text; empty workspaces and disabled
+  indicators use `#6c7086`. Pending notifications use the accent color.
 
 ### 4.3. Bottom bar
 
@@ -148,15 +148,17 @@ Catppuccin. The project uses a neutral very-dark palette:
 - Group 2 (right): `wlr/taskbar` with active windows (icons only,
   `icon-size: 28`) plus the scratchpad counter when needed.
 - Initial pinned apps: terminal, browser, files.
-- Click left = minimize/restore; click right = maximize;
-  click middle = close (on `wlr/taskbar`).
+- Keep task order stable, highlight the active icon in blue, and hide the
+  empty windows pill. Start at 224 px and grow with the contents.
+- Click left = minimize/restore; click right = activate the selected
+  window (SwayFX ignores the maximize request); click middle = close.
 - Hidden scratchpad windows appear as a native global `sway/scratchpad`
-  counter. Its tooltip lists their app/title and each click restores or
-  cycles one from any workspace/output.
+  counter. Its tooltip lists their app/title; release restores one hidden
+  container without hiding previously restored windows.
 - `height: 64`, `margin-bottom: 4px`. `exclusive: false` so floating
   windows can pass underneath.
 - `swayfx-waybar-bottom-toggle` manually stops/starts the bottom Waybar
-  instance (`$mod+Shift+b`).
+  instance (`$mod+Shift+b`). Reloading Sway preserves that choice.
 
 ### 4.4. Blur, opacity, shadows, corners
 
@@ -215,9 +217,13 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **Fallback fonts**: `noto-fonts`, `noto-fonts-cjk`, and `noto-fonts-emoji`
   provide multilingual, CJK, and emoji coverage in stage 08.
 - **Launcher**: fuzzel.
-- **Notifications**: mako.
+- **Notifications**: mako. Use native click actions. For passive alerts
+  and after Ghostty's surface action, focus only an unambiguous desktop
+  entry match. Only critical battery alerts bypass Do Not Disturb.
 - **Bars**: two waybar instances (top: status; bottom: pinned + taskbar).
-- **Calendar popup**: `waycal` (AUR), launched from the top bar clock.
+- **Calendar popup**: `waycal` (AUR), toggled from the clock. Escape,
+  outside clicks and workspace/focus changes close the popup and its
+  input surface together without adding an application to the taskbar.
 - **Window IPC helpers**: `python-i3ipc` for floating placement, stable
   workspace-root tabbing, maximize state, and border policy.
 - **Lock**: `swaylock-effects` (AUR).
@@ -263,7 +269,9 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   `Power`. A project systemd/udev helper separately owns CPU boost, frequency
   ceilings, USB autosuspend, and Bluetooth: AC uses 3.4 GHz with boost
   enabled; battery uses 2.0 GHz with boost disabled. No TDP tuning is used.
-- **Battery safety**: `asusd` limits charging to 92%. While discharging,
+- **Battery safety**: `asusd` limits charging to 92%. Ignore peripheral
+  power supplies. The 5% policy preempts the 10% countdown. Restore only
+  the original audio output after an alarm. While discharging,
   `swayfx-battery-alert` (Sway session) shows a critical notification with a
   discreet double bell (`bell.oga`) when the capacity drops to 10%, then sleeps after a 2-minute
   countdown unless the charger is connected or `awake` mode is active. Each
@@ -348,8 +356,12 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   without deleting their contents; the keyring and account passwords must match.
 - **Browser**: `brave-origin-bin` (AUR on Arch, per Brave's upstream Linux
   installer) launched through `swayfx-browser` with Wayland + VAAPI flags.
-  The project passes flags from the launcher instead of using a Brave flags
-  file, so the same behavior survives package wrapper changes.
+  Both launch modes share video acceleration flags. The package wrapper reads
+  `brave-origin-flags.conf` for ANGLE, Vulkan and keyring options. The Dev
+  profile keeps its own data directory and security flags. Use native Memory
+  Saver and disable background apps in each profile; do not kill media tabs.
+  On Vega 8, the launcher loads a local YouTube-only codec preference in
+  both profiles: keep VP9/H.264 available and avoid software AV1 playback.
 - **Editor**: `gnome-text-editor`.
 - **PDF**: `papers`.
 - **Images**: `loupe`.
@@ -603,10 +615,10 @@ Grouped so a failure points to the responsible stage.
       scratchpad indicator; tooltip lists it and clicking restores/cycles it.
 - [ ] `$mod+Shift+b` toggles the bottom bar between visible and hidden.
 - [ ] Pinned apps launch terminal, browser, files.
-- [ ] Left click on taskbar minimizes/restores; right maximizes;
+- [ ] Left click on taskbar minimizes/restores; right activates;
       middle closes.
-- [ ] Most normal apps open floating and centered; Brave Origin opens maximized with
-      the top bar visible.
+- [ ] Normal windows cascade by workspace. Native dialogs keep their size;
+      Brave Origin opens maximized below the top bar except for dialogs and PiP.
 - [ ] `$mod+Shift+f` toggles fullscreen; `$mod+f` maximizes/restores and
       `$mod+w` creates a stable 28 px tabbed group without a workspace flash.
 - [ ] `Alt+Tab` toggles with the last-used current-workspace window;

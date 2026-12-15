@@ -108,6 +108,23 @@ window#waybar {
   background-repeat: no-repeat;
 }
 
+/* Borrow 2 px from each side to match the original mid-volume footprint. */
+#pulseaudio {
+  min-width: 14px;
+  padding: 0 7px 0 13px;
+  background-size: 1px 16px, 18px 18px;
+  background-position: left center, 11px center;
+  background-image: linear-gradient(#6c7086, #6c7086), url("icons/volume-high.svg");
+}
+
+#pulseaudio.medium { background-image: linear-gradient(#6c7086, #6c7086), url("icons/volume-medium.svg"); }
+#pulseaudio.low { background-image: linear-gradient(#6c7086, #6c7086), url("icons/volume-low.svg"); }
+#pulseaudio.soft { background-image: linear-gradient(#6c7086, #6c7086), url("icons/volume-soft.svg"); }
+#pulseaudio.silent,
+#pulseaudio.sink-muted {
+  background-image: linear-gradient(#6c7086, #6c7086), url("icons/volume-muted.svg");
+}
+
 #custom-distro:hover,
 #clock:hover,
 #network:hover,
@@ -156,7 +173,6 @@ window#waybar {
 #bluetooth.off,
 #bluetooth.no-controller,
 #network.disabled,
-#pulseaudio.sink-muted,
 #custom-gammastep.off,
 #custom-touchpad.off {
   color: #6c7086;

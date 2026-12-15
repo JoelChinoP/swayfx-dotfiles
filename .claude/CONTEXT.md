@@ -141,7 +141,9 @@ Catppuccin. The project uses a neutral very-dark palette:
 - Occupied workspaces use normal text; empty workspaces and disabled
   indicators use `#6c7086`. Pending notifications use the accent color.
 - Separate connectivity, peripherals, system/power and session with thin
-  dividers. Keep battery percentage inline and details in multiline tooltips.
+  dividers. Keep the speaker fixed in a 14 px slot with four SVG wave
+  levels; show the muted icon at zero or when the output is muted.
+  Keep battery percentage inline and details in multiline tooltips.
   Use ten horizontal SVG levels driven by native battery states. Overlay a
   bolt only while charging, without moving the percentage or adding a poller.
   Hide Vesktop in the tray. Both network buttons focus or open one NMGUi window.

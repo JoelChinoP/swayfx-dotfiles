@@ -99,15 +99,17 @@
     "on-click-right": "swaymsg -q '[app_id=\"^com[.]network[.]manager$\"] focus' || flock -n \"$XDG_RUNTIME_DIR/waybar-network.lock\" nmgui"
   },
   "pulseaudio": {
-    "format": "{icon}",
-    "format-bluetooth": "󰥰",
-    "format-muted": "󰝟",
+    // Keep the label visible for the fixed-size CSS speaker.
+    "format": " ",
+    "format-bluetooth": " ",
+    "format-muted": " ",
     "tooltip-format": "Volume: {volume}%\nScroll: adjust volume\nMiddle-click: mute or unmute",
-    "format-icons": [
-      "󰕿",
-      "󰖀",
-      "󰕾"
-    ],
+    "states": {
+      "silent": 0,
+      "soft": 25,
+      "low": 50,
+      "medium": 75
+    },
     "scroll-step": 5,
     "on-click": "swaymsg -q '[app_id=\"^(org[.]pulseaudio[.])?pavucontrol$\"] focus' || flock -n \"$XDG_RUNTIME_DIR/waybar-audio.lock\" pavucontrol",
     "on-click-middle": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"

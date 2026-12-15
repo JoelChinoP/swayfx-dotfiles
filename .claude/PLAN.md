@@ -758,6 +758,12 @@ ls /usr/share/wayland-sessions/             || exit 1
 
 ---
 
+### Optional Sunshine overlay
+
+Follow `scripts/install/moonlight.md` manually. Keep installation, device
+permissions and pairing out of stages 00–10. Stow the launcher with `scripts`.
+Use a transient system unit as the logged-in user, with no persistent listener.
+
 ### Optional fingerprint overlay — ELAN `04f3:0c90`
 
 **What.** Enable fingerprint-first auth only for ReGreet and

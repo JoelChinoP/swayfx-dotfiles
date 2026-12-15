@@ -1,0 +1,11 @@
+# Verified against: https://specifications.freedesktop.org/desktop-entry-spec/latest/
+# Reviewed: 2026-12-15
+[Desktop Entry]
+Type=Application
+Name=Sunshine
+Comment=Duplicar o extender esta pantalla hacia Moonlight
+Exec=/home/joel/.local/bin/swayfx-sunshine --menu
+Icon=video-display
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=monitor;pantalla;duplicar;extender;transmitir;

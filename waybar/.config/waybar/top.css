@@ -33,6 +33,7 @@ window#waybar {
 #custom-distro,
 #clock,
 #custom-waycal,
+#custom-sunshine,
 #network,
 #bluetooth,
 #tray,
@@ -86,6 +87,14 @@ window#waybar {
 #battery.charging.level90 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-90-symbolic.svg")); }
 #battery.charging.level100 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-100-symbolic.svg")); }
 
+#custom-sunshine {
+  color: #f9e2af;
+  min-width: 20px;
+  background-image: -gtk-recolor(url("icons/sunshine-symbolic.svg"));
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
 #custom-awake {
   min-width: 20px;
   background-image: url("icons/awake-off.svg");
@@ -127,6 +136,7 @@ window#waybar {
 
 #custom-distro:hover,
 #clock:hover,
+#custom-sunshine:hover,
 #network:hover,
 #bluetooth:hover,
 #pulseaudio:hover,
@@ -222,6 +232,7 @@ window#waybar {
   color: #9a9aa6;
 }
 
+#custom-sunshine.connected,
 #bluetooth.connected,
 #battery.charging,
 #custom-notifications.has-notifications {

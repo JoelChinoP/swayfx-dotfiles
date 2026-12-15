@@ -1,0 +1,4 @@
+# Verified against: https://github.com/LizardByte/Sunshine/blob/v2026.914.233613/src_assets/linux/misc/60-sunshine.rules
+# Reviewed: 2026-12-15
+# DEVIATION: only the transient host gets this group; no uaccess or gamepads.
+SUBSYSTEM=="misc", KERNEL=="uinput", OPTIONS+="static_node=uinput", GROUP="sunshine-input", MODE="0660"

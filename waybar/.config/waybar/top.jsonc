@@ -19,6 +19,7 @@
   ],
   "modules-right": [
     "tray",
+    "custom/sunshine",
     "network",
     "bluetooth",
     "pulseaudio",
@@ -82,6 +83,13 @@
     "tooltip-format-enumerate-connected": "{device_alias}",
     "tooltip-format-enumerate-connected-battery": "{device_alias} · {device_battery_percentage}%",
     "on-click": "swaymsg -q '[app_id=\"^blueman-manager$\"] focus' || flock -n \"$XDG_RUNTIME_DIR/waybar-bluetooth.lock\" blueman-manager"
+  },
+  "custom/sunshine": {
+    "exec": "~/.local/bin/swayfx-sunshine --status",
+    "return-type": "json",
+    "signal": 6,
+    "exec-on-event": false,
+    "on-click": "~/.local/bin/swayfx-sunshine --stop"
   },
   "network": {
     "format-wifi": "{icon}",

@@ -1,0 +1,391 @@
+#!/usr/bin/env bash
+# Verified against: https://github.com/LizardByte/Sunshine/blob/v2026.914.233613/docs/configuration.md
+# Reviewed: 2026-12-15
+set -euo pipefail
+IFS=$'\n\t'
+umask 077
+
+die() {
+    printf '%s\n' "$*" >&2
+    if [[ ${gui:-} == yes ]]; then notify-send Sunshine "$*" || true; fi
+    exit 1
+}
+
+image="$HOME/.local/opt/swayfx-sunshine/Sunshine.AppImage"
+helpers=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+digest=6f80297a853bcf8cda114ff131b5c0a8c9a4d96a2a9c3dee1f04c39c54206846
+unit=swayfx-sunshine
+history="$HOME/.config/swayfx-sunshine/peers"
+devices="${history%/*}/devices.json"
+keyboards=(us us-altgr-intl us-intl es latam)
+labels=('EE. UU.' 'EE. UU. (AltGr)' 'EE. UU. (Int.)' 'Español (España)' 'Español (Latam)')
+state="${XDG_RUNTIME_DIR:-}/$unit.state"
+
+refresh_bar() {
+    pkill -RTMIN+6 -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -x waybar || true
+}
+
+publish() {
+    local display=""
+    if [[ $3 == connected ]]; then
+        display=$(swaymsg -rt get_outputs | jq -er --arg name "$output" '
+            .[] | select(.name == $name) | .current_mode |
+            "\(.width)×\(.height) · \(.refresh / 1000 | round) Hz"') || display=""
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$BASHPID" "$1" "$2" "$3" "$display" > "$state"
+    refresh_bar
+}
+
+active() {
+    [[ -r $state ]] && read -r pid mode peer phase display < "$state" &&
+        [[ $pid =~ ^[1-9][0-9]*$ && $pid == "$(systemctl show "$unit.service" -p MainPID --value)" ]]
+}
+
+status() {
+    local pid mode peer phase display label='Duplicar' message='Esperando a Moonlight'
+    active || { echo '{"text":""}'; return; }
+    [[ $mode != extend ]] || label='Extender'
+    [[ $phase != connected ]] || message='Moonlight conectado'
+    [[ $display == *Hz ]] || display=''
+    jq -cn --arg phase "$phase" --arg title "$message · $label${display:+$'\n'$display}" --arg peer "$peer" \
+        '{text:" ",class:$phase,tooltip:($title + "\n" + $peer + "\nClic para cambiar de modo o desconectar")}'
+}
+
+# Compact dmenu: smaller type than the app launcher, a title line and no
+# search field. Prints the selected row index.
+pick() {
+    local mesg=$1
+    shift
+    fuzzel "$@" --dmenu --index --only-match --no-sort --minimal-lines --lines=6 \
+        --hide-prompt --mesg="$mesg" --font='FiraCode Nerd Font:size=10' \
+        --width=30 --line-height=20 --horizontal-pad=14 --vertical-pad=10 --inner-pad=6
+}
+
+valid_ip() {
+    [[ $1 =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) &&
+       $1 =~ ^((0|[1-9][0-9]{0,2})\.){3}(0|[1-9][0-9]{0,2})$ ]] &&
+        jq -en --arg ip "$1" '$ip | split(".") | all(tonumber <= 255)' >/dev/null
+}
+
+load_devices() {
+    if [[ -f $devices ]]; then
+        jq -es 'select(length == 1) | .[0] | select(type == "object")' "$devices"
+    elif [[ -s $history ]]; then
+        jq -Rn 'reduce inputs as $ip ({}; .[$ip]={name:$ip,keyboard:"latam",quality:"auto"})' < "$history"
+    else
+        echo '{}'
+    fi
+}
+
+save_device() {
+    local old=$1 ip=$2 name=$3 keyboard=$4 quality=$5 data tmp
+    data=$(load_devices) || die "Revisa devices.json antes de editar."
+    if [[ -n $ip ]]; then
+        valid_ip "$ip" || die "Usa una IPv4 de la red local o Tailscale."
+        [[ $keyboard =~ ^(us-intl|us-altgr-intl|us|latam|es)$ && $quality =~ ^(fluid|saver|auto)$ &&
+           -n $name && ${#name} -le 40 && ! $name =~ [[:cntrl:]] ]] || die "Perfil no válido."
+        if [[ $ip != "$old" ]] && jq -e --arg ip "$ip" 'has($ip)' <<< "$data" >/dev/null; then
+            die "Esa IP ya tiene un perfil."
+        fi
+    fi
+    mkdir -p "${devices%/*}"
+    tmp=$(mktemp "$devices.XXXXXX")
+    jq --arg old "$old" --arg ip "$ip" --arg name "$name" --arg key "$keyboard" --arg q "$quality" '
+        del(.[$old]) | if $ip == "" then . else
+        .[$ip]={name:$name,keyboard:$key,quality:$q} end' <<< "$data" > "$tmp" &&
+        mv "$tmp" "$devices" || { rm -f "$tmp"; die "No se pudo guardar el perfil."; }
+}
+
+apply_keyboard() {
+    local input=4617:2:libvirtualhid_Keyboard layout=$1 variant=basic
+    case $layout in
+        us-intl|us-altgr-intl) layout=us; variant=${1#us-} ;;
+        us|latam|es) ;;
+        *) return 1 ;;
+    esac
+    # Clear intl before changing layout: latam and es have no intl variant.
+    swaymsg -q "input $input xkb_variant basic; input $input xkb_layout $layout; input $input xkb_variant $variant"
+}
+
+choose_keyboard() {
+    local i index=4
+    for i in "${!keyboards[@]}"; do
+        [[ ${keyboards[i]} != "$1" ]] || index=$i
+    done
+    i=$(printf '%s\n' "${labels[@]}" | pick 'Distribución del teclado' --select-index="$index") || return 1
+    printf '%s\n' "${keyboards[i]}"
+}
+
+prompt() {
+    fuzzel --dmenu --prompt-only='󰏫  ' --placeholder="$1" \
+        --font='FiraCode Nerd Font:size=10' --width=36 </dev/null
+}
+
+edit_device() {
+    local old=$1 ip=$1 choice name keyboard quality i label
+    local -a qualities=(auto fluid saver) titles=('Automática' 'Fluido · 75/60 Hz' 'Ahorro · 48 Hz')
+    if [[ -n $old ]]; then
+        name=$(jq -r --arg ip "$old" '.[$ip].name // $ip' <<< "$data")
+        keyboard=$(jq -r --arg ip "$old" '.[$ip].keyboard // "latam"' <<< "$data")
+        quality=$(jq -r --arg ip "$old" '.[$ip].quality // "auto"' <<< "$data")
+    else
+        ip=$(prompt 'IPv4 de Moonlight') || return 0
+        valid_ip "$ip" || die "Usa una IPv4 de la red local o Tailscale."
+        name=$ip
+        keyboard=$(choose_keyboard latam) || return 0
+        quality=auto
+    fi
+    while true; do
+        label=$keyboard
+        for i in "${!keyboards[@]}"; do
+            [[ ${keyboards[i]} != "$keyboard" ]] || label=${labels[i]}
+        done
+        case $quality in auto) i=0 ;; fluid) i=1 ;; saver) i=2 ;; *) die "Calidad no válida." ;; esac
+        choice=$({ printf '%s\n' "󰆓  Guardar" "󰏫  Nombre · $name" "󰩟  IP · $ip" \
+            "󰌌  $label" "󰓅  Calidad · ${titles[i]}"
+            if [[ -n $old ]]; then echo '󰆴  Eliminar dispositivo'; fi
+        } | pick 'Editar dispositivo') || return 0
+        case $choice in
+            0) save_device "$old" "$ip" "$name" "$keyboard" "$quality"
+               [[ -n $old ]] || peer=$ip
+               return 0 ;;
+            1) name=$(prompt 'Nombre del equipo') || return 0 ;;
+            2) ip=$(prompt 'IPv4 de Moonlight') || return 0
+               valid_ip "$ip" || die "IPv4 no válida." ;;
+            3) keyboard=$(choose_keyboard "$keyboard") || return 0 ;;
+            4) choice=$(printf '%s\n' "${titles[@]}" | pick 'Calidad · extender/duplicar' --select-index="$i") || return 0
+               quality=${qualities[choice]} ;;
+            5) choice=$(printf 'Cancelar\nEliminar\n' | pick "¿Eliminar $old?") || return 0
+               if [[ $choice == 1 ]]; then save_device "$old" '' '' '' ''; fi
+               return 0 ;;
+        esac
+    done
+}
+
+menu() {
+    local pid mode peer phase display choice gui=yes other title quality data keyboard name current
+    local -a peers rows
+    local i_copy=$'\U000F018F' i_extend=$'\U000F037A'
+    local i_stop=$'\U000F015A' i_back=$'\U000F004D' i_new=$'\U000F0415'
+    if active; then
+        other="$i_extend  Cambiar a extender"; title="Duplicando en $peer"
+        if [[ $mode == extend ]]; then
+            other="$i_copy  Cambiar a duplicar"; title="Extendiendo a $peer"
+        fi
+        [[ $phase == connected ]] || title+=$'\nEsperando a Moonlight'
+        # Cancel stays first so a stray Enter never disconnects.
+        choice=$(printf '%s\n' "$i_back  Cancelar" "$other" "$i_stop  Desconectar" "󰌌  Cambiar teclado" | pick "$title") ||
+            return 0
+        # Never signal a replacement session after a stale menu.
+        [[ $pid == "$(systemctl show "$unit.service" -p MainPID --value)" ]] || return 0
+        case "$choice" in
+            1) kill -USR1 "$pid" || die "No se pudo cambiar el modo." ;;
+            2) kill -TERM "$pid" || die "No se pudo detener Sunshine." ;;
+            3) data=$(load_devices) || die "Revisa devices.json."
+               current=$(jq -c --arg ip "$peer" '.[$ip] // {}' <<< "$data")
+               keyboard=$(choose_keyboard "$(jq -r '.keyboard // "latam"' <<< "$current")") || return 0
+               [[ $pid == "$(systemctl show "$unit.service" -p MainPID --value)" ]] || return 0
+               name=$(jq -r --arg ip "$peer" '.name // $ip' <<< "$current")
+               quality=$(jq -r '.quality // "auto"' <<< "$current")
+               save_device "$peer" "$peer" "$name" "$keyboard" "$quality"
+               apply_keyboard "$keyboard" || die "Teclado guardado, pero Sway no pudo aplicarlo." ;;
+        esac
+        return 0
+    fi
+    [[ ${1:-} != --stop ]] || return 0
+    [[ -x $image ]] || die "Instala Sunshine con scripts/install/moonlight.sh."
+    data=$(load_devices) || die "Revisa devices.json."
+    mapfile -t peers < <(jq -r 'keys_unsorted[]' <<< "$data")
+    mapfile -t rows < <(jq -r 'to_entries[] | "󰍹  \(.value.name // .key) · \(.value.keyboard // "latam")" | gsub("[[:cntrl:]]";" ")' <<< "$data")
+    choice=$(printf '%s\n' "$i_copy  Duplicar pantalla" "$i_extend  Extender escritorio" '󰏫  Editar dispositivos' |
+        pick 'Compartir con Moonlight') || return 0
+    case "$choice" in
+        0) mode=mirror ;;
+        1) mode=extend ;;
+        2) (( ${#rows[@]} )) || die "No hay dispositivos guardados."
+           choice=$(printf '%s\n' "${rows[@]}" | pick 'Editar dispositivo') || return 0
+           edit_device "${peers[choice]}"
+           return 0 ;;
+        *) return 0 ;;
+    esac
+    peer=''
+    if (( ${#rows[@]} )); then
+        choice=$(printf '%s\n' "${rows[@]}" "$i_new  Nuevo dispositivo" | pick 'Equipo con Moonlight') || return 0
+        peer=${peers[choice]:-}
+    fi
+    if [[ -z $peer ]]; then
+        edit_device ''
+        [[ -n $peer ]] || return 0
+        data=$(load_devices)
+    fi
+    quality=$(jq -r --arg ip "$peer" '.[$ip].quality // "auto"' <<< "$data")
+    launch "$mode" "$peer" "$quality"
+}
+
+launch() {
+    local peer=$2 quality=${3:-auto} route host
+    [[ $quality =~ ^(auto|fluid|saver)$ ]] || die "Calidad: fluid o saver."
+    local -a runner=(sudo systemd-run --pty --wait)
+    valid_ip "$peer" || die "Introduce la IPv4 privada del dispositivo con Moonlight."
+    route=$(ip -j -4 route get "$peer") || die "No se encontró una ruta a esa IP."
+    host=$(jq -er --arg ip "$peer" '.[0] | select(.dst == $ip and .dev != "lo") |
+        select(if ($ip | startswith("100.")) then
+            .dev == "tailscale0" and ($ip | split(".")[1] | tonumber | . >= 64 and . <= 127)
+        else .gateway == null end) | .prefsrc // empty' <<<"$route") ||
+        die "Usa la IP de Moonlight en la red local o en Tailscale."
+    [[ -x $image ]] || die "See scripts/install/moonlight.md for setup."
+    [[ ! -w /dev/uinput ]] || die "Unexpected user access to uinput; check device rules."
+    printf 'Moonlight: %s → %s | https://127.0.0.1:47990 | Ctrl+C to stop\n' "$peer" "$host"
+    # The system manager grants the extra group to this unit, never to the login.
+    if [[ ${gui:-} == yes ]]; then
+        runner=(pkexec /usr/bin/systemd-run --service-type=exec)
+    fi
+    "${runner[@]}" --unit="$unit" --uid="$UID" --collect \
+        -p SupplementaryGroups=sunshine-input -p NoNewPrivileges=yes -p PrivateTmp=yes \
+        -p 'InaccessiblePaths=-/dev/input -/dev/uhid' \
+        -p IPAddressDeny=any -p "IPAddressAllow=127.0.0.0/8 $peer/32" \
+        -p RuntimeMaxSec=8h -p TimeoutStopSec=10s \
+        --setenv="XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:?}" --setenv="SWAYSOCK=${SWAYSOCK:?}" \
+        --setenv="WAYLAND_DISPLAY=${WAYLAND_DISPLAY:?}" \
+        "$helpers/swayfx-sunshine" --session "$1" "$peer" "$quality" ||
+        die "No se pudo iniciar Sunshine. Comprueba la autorización y el servicio."
+    if [[ ${gui:-} == yes ]]; then
+        notify-send Sunshine "Añade $host en Moonlight. Panel local: https://127.0.0.1:47990"
+    fi
+}
+
+verify_host() {
+    [[ -w /dev/uinput && -r /dev/uinput ]] || die "Missing service access to /dev/uinput."
+    [[ $(sha256sum "$image") == "$digest  $image" ]] || die "Unexpected Sunshine AppImage."
+}
+
+# Desktop prep runs after Moonlight supplies dimensions, before capture.
+resize_virtual() {
+    local w=${SUNSHINE_CLIENT_WIDTH:-} h=${SUNSHINE_CLIENT_HEIGHT:-}
+    [[ $1 =~ ^HEADLESS-[0-9]+$ && $2 =~ ^(48|75)$ &&
+       $w =~ ^[1-9][0-9]{2,3}$ && $h =~ ^[1-9][0-9]{2,3}$ ]] &&
+        (( w <= 8192 && h <= 8192 && w*h <= 8192*4320 )) ||
+        die "Invalid virtual output or Moonlight dimensions."
+    swaymsg -q -- output "$1" mode --custom "${w}x${h}@${2}Hz"
+}
+
+panel_rate() {
+    if [[ $1 != normal ]]; then
+        AC_REFRESH_MHZ=$1 BATTERY_REFRESH_MHZ=$1 "$helpers/swayfx-refresh-rate" --once
+        overridden=yes
+    elif [[ -n ${overridden:-} ]]; then
+        "$helpers/swayfx-refresh-rate" --once || true
+        overridden=''
+    fi
+}
+
+cleanup() {
+    panel_rate normal
+    if [[ -n ${virtual:-} ]]; then
+        swaymsg -q output "$virtual" unplug || printf "Check %s manually\n" "$virtual" >&2
+    fi
+    if [[ -n ${published:-} ]]; then
+        rm -f "$state"
+        refresh_bar
+    fi
+}
+
+session() {
+    local mode=$1 quality=${3:-auto} output before hz line remaining connected switch=no pid rc data keyboard
+    verify_host
+    trap cleanup EXIT
+    # The menu sends USR1 to toggle mirror/extend; trap it before anything else.
+    trap 'switch=yes' USR1
+    export XDG_CONFIG_HOME="$HOME/.config/swayfx-sunshine"
+    # The AppImage bundles a Debian-built libva that searches the Debian driver dir.
+    export LIBVA_DRIVERS_PATH=/usr/lib/dri
+    local dir="$XDG_CONFIG_HOME/sunshine"
+    mkdir -p "$dir"
+    if [[ $quality == auto && $("$helpers/swayfx-refresh-rate" --profile) == ac ]]; then
+        quality=fluid
+    fi
+    trap 'exit 130' INT TERM HUP
+    if [[ -n ${2:-} ]]; then
+        data=$(load_devices) || die "Invalid devices.json."
+        if ! jq -e --arg ip "$2" 'has($ip)' <<< "$data" >/dev/null; then
+            save_device '' "$2" "$2" latam auto
+        fi
+        published=yes
+    fi
+    while true; do
+        before=$(swaymsg -rt get_outputs)
+        output=$(jq -er '.[] | select(.focused and .active) | .name' <<<"$before")
+        hz=48
+        if [[ $mode == extend ]]; then
+            panel_rate normal
+            [[ $quality != fluid ]] || hz=75
+            swaymsg -q create_output
+            output=$(swaymsg -rt get_outputs | jq -er --argjson old "$before" '
+                ([.[].name] - [$old[].name]) | map(select(test("^HEADLESS-[0-9]+$"))) |
+                select(length == 1) | .[0]') || die "Cannot identify a unique new HEADLESS output."
+            virtual=$output
+            # Keep Sway's initial mode only until Desktop is requested.
+            jq -n --arg helper "$helpers/swayfx-sunshine" --arg output "$output" --arg hz "$hz" '
+                {env:{},apps:[{name:"Desktop","image-path":"desktop.png",
+                "prep-cmd":[{do:"\($helper) --resize \($output) \($hz)",undo:""}]}]}' > "$dir/apps.json"
+        else
+            [[ $quality != fluid ]] || hz=60
+            panel_rate "$((hz * 1000))"
+            printf '%s\n' '{"env":{},"apps":[{"name":"Desktop","image-path":"desktop.png"}]}' > "$dir/apps.json"
+        fi
+        printf 'Output: %s | Target: %s Hz\n' "$output" "$hz"
+        if [[ -n ${published:-} ]]; then
+            keyboard=$(load_devices | jq -er --arg ip "$2" '.[$ip].keyboard // "latam"')
+            apply_keyboard "$keyboard" || die "Cannot configure the Sunshine keyboard."
+            publish "$mode" "$2" waiting
+        fi
+        SECONDS=0 remaining=300 connected=no switch=no rc=0
+        # Own process group so a mode switch can stop AppRun and Sunshine together.
+        # The unit still kills everything left when this supervisor exits.
+        exec 3< <(setsid "$image" --appimage-extract-and-run \
+            capture=wlr encoder=vaapi "output_name=$output" \
+            keyboard=enabled mouse=enabled controller=disabled native_pen_touch=disabled \
+            stream_audio=disabled system_tray=disabled upnp=disabled address_family=ipv4 \
+            origin_web_ui_allowed=pc lan_encryption_mode=2 wan_encryption_mode=2 \
+            log_path=/dev/null min_log_level=debug 2>&1)
+        pid=$!
+        while [[ $switch == no ]]; do
+            IFS= read -r -t "$remaining" line <&3 || { rc=$?; break; }
+            case "$line" in
+                *"CLIENT CONNECTED"*)
+                    connected=yes; remaining=28800
+                    if [[ -n ${published:-} ]]; then publish "$mode" "$2" connected; fi ;;
+                *"CLIENT DISCONNECTED"*|*"Debug: Session ended"*) return 0 ;;
+                *"Warning:"*|*"Error:"*|*"Fatal:"*) printf '%s\n' "$line" >&2 ;;
+            esac
+            if [[ $connected == no ]]; then
+                remaining=$((300 - SECONDS))
+                (( remaining > 0 )) || die "No Moonlight connection within five minutes."
+            fi
+        done
+        if [[ $switch == no ]]; then
+            (( rc <= 128 )) || die "Moonlight connection timed out."
+            wait "$pid"
+            return
+        fi
+        kill -TERM -- "-$pid" 2>/dev/null || true
+        wait "$pid" || true
+        exec 3<&-
+        if [[ -n ${virtual:-} ]]; then
+            swaymsg -q output "$virtual" unplug || die "Could not remove $virtual."
+            virtual=''
+        fi
+        if [[ $mode == mirror ]]; then mode=extend; else mode=mirror; fi
+    done
+}
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+(( UID != 0 )) || die "Run as your desktop user."
+case "${1:-}:$#" in
+    mirror:2|extend:2|mirror:3|extend:3) launch "$@" ;;
+    --menu:1|--stop:1) menu "$1" ;;
+    --status:1) status ;;
+    --resize:3) resize_virtual "$2" "$3" ;;
+    --session:3|--session:4) session "$2" "$3" "${4:-auto}" ;;
+    *) die "Usage: swayfx-sunshine mirror|extend MOONLIGHT_IPV4 [fluid|saver]" ;;
+esac

@@ -435,6 +435,19 @@ Not part of stages 00–10 by default. Install manually when needed.
 
 ---
 
+### Optional Moonlight host (manual)
+
+Sunshine v2026.914.233613 x86_64 AppImage (extract-and-run), existing
+systemd, iproute2, jq, Mesa and SwayFX. Moonlight runs on the other device.
+No idle process. Only the transient unit receives the `sunshine-input` group.
+
+### Optional Moonlight client (manual)
+
+`moonlight-qt` (official `extra`) for the reverse direction: another host runs
+Sunshine and this laptop views/controls it. Plain desktop app, no daemon or
+tray; it exits when its window closes. Install with
+`sudo pacman -S --needed moonlight-qt`. Prefer HEVC: Vega 8 has no AV1 decode.
+
 ## 6. Idle RAM budget
 
 **Target: < 600 MB.** Estimated baseline: ~578 MB. The ~22 MB headroom

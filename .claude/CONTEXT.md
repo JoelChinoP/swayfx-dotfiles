@@ -410,6 +410,22 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   `system/pam.d/swaylock-fingerprint` after enrollment verifies with
   `fprintd-verify`.
 
+- **Optional Moonlight host**: `swayfx-sunshine` runs the pinned Sunshine
+  AppImage on demand, outside the installer. Mirror the focused output or
+  extend to a temporary headless output. Use wlroots capture, VA-API, local
+  audio, keyboard and mouse, one LAN or Tailscale peer, and a dedicated
+  service-only uinput group. Fuzzel selects the mode, a quality preset
+  (48 Hz saver or 75 Hz fluid, 60 Hz fluid on the physical panel, default
+  by supply) and an editable per-IP profile (name, keyboard and quality).
+  Only Sunshine's virtual keyboard follows the profile, including live changes.
+  A signal-driven top bar cast icon shows waiting/connected state;
+  clicking offers cancel (default), switch mirror/extend, edit keyboard or stop.
+  Extended Desktop follows Moonlight's requested resolution and bitrate.
+  A switch restarts Sunshine inside the same unit: no new authorization or
+  IP, but Moonlight must reopen Desktop. No idle polling.
+- **Optional Moonlight client**: `moonlight-qt` from `extra`, installed manually,
+  only running while its window is open.
+
 ## 6. Implementation philosophy
 
 ### 6.1. Stage by stage, small to big
@@ -711,6 +727,9 @@ Grouped so a failure points to the responsible stage.
 - [ ] `sysctl -n vm.swappiness` → `180`.
 - [ ] `sysctl -n vm.page-cluster` → `0`.
 - [ ] `~/swayfx-dotfiles-install.log` has no `[ERROR]` / `[FATAL]` lines.
+
+- [ ] Optional Sunshine: verify both displays, local and remote input,
+  disconnect cleanup and no user access to `/dev/uinput` outside the unit.
 
 ## 11. Glossary
 

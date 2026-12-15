@@ -154,10 +154,11 @@ watch_power_source() {
 }
 
 case "${1:---once}" in
+    --profile) current_profile ;;
     --once)  apply_once ;;
     --watch) watch_power_source ;;
     *)
-        printf 'usage: swayfx-refresh-rate [--once|--watch]\n' >&2
+        printf 'usage: swayfx-refresh-rate [--once|--watch|--profile]\n' >&2
         exit 2
         ;;
 esac

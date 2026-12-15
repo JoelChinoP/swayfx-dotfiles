@@ -125,9 +125,10 @@ will start SwayFX automatically.
 
 ## Temporary awake mode
 
-Run `awake` in a terminal or click the gray cup in the top bar to pause idle locking,
-screen blanking, and suspension. Hover the amber cup for elapsed time. Left-click
-the cup to stop either mode; Ctrl+C also works in the launching terminal.
+Awake starts off in each new session. Run `awake` in a terminal or click the
+gray cup to pause idle locking, screen blanking, and suspension. Hover
+the amber steaming cup for elapsed time. Click it to stop; Ctrl+C also works in the
+launching terminal.
 Closing the lid powers off only the internal panel while applications keep
 running; opening it restores the panel. External monitors remain available.
 The separate `swayidle` listener still locks before sleep and on explicit lock

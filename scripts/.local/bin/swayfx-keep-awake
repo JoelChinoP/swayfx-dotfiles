@@ -47,10 +47,10 @@ case "${1:-}" in
         exec setsid -f "$0" </dev/null >/dev/null 2>&1 ;;
     --status)
         if ! owner="$(awake_owner)" || ! seconds="$(ps -o etimes= -p "$owner")"; then
-            printf '%s\n' '{"text":"󰛊","class":"off","tooltip":"Awake off\nNormal idle timers apply."}'
+            printf '%s\n' '{"text":"\u200b","class":"off","tooltip":"Awake off\nNormal idle timers apply."}'
             exit
         fi
-        printf '{"text":"󰅶","class":"on","tooltip":"Awake on · %dh %02dmin\\nNo automatic lock or sleep.\\nClosing the lid only turns off\\nthe built-in display."}\n' \
+        printf '{"text":"\\u200b","class":"on","tooltip":"Awake on · %dh %02dmin\\nNo automatic lock or sleep.\\nClosing the lid only turns off\\nthe built-in display."}\n' \
             "$((seconds / 3600))" "$((seconds / 60 % 60))"
         exit ;;
     --stop)

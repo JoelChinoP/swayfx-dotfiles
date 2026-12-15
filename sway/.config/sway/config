@@ -283,6 +283,9 @@ bindgesture swipe:3:right workspace prev
 bindsym $mod+Ctrl+l exec swaylock -f
 bindsym $mod+Ctrl+v exec ~/.local/bin/swayfx-cliphist-menu
 bindsym $mod+Ctrl+Shift+v exec ~/.local/bin/swayfx-cliphist-menu images
+# Verified against: https://github.com/swaywm/sway/blob/master/sway/sway.5.scd
+# Reviewed: 2026-12-15
+bindsym --release Ctrl+Mod1+Shift+v exec test -f ~/.config/opencode/plugins/cliphop/prepare.py && python -I ~/.config/opencode/plugins/cliphop/prepare.py
 bindsym $mod+n exec nmgui
 bindsym $mod+Shift+b exec ~/.local/bin/swayfx-waybar-bottom-toggle
 bindsym Print exec ~/.local/bin/swayfx-screenshot area

@@ -1,13 +1,13 @@
 # ~/.zshrc — read by interactive zsh shells.
 #
-# Verified against: ArchWiki "zsh", zshoptions(1)
-# Reviewed: 2026-11-16
+# Verified against: ArchWiki "zsh", zshoptions(1), zshbuiltins(1), zshmodules(1)
+# Reviewed: 2026-12-15
 
 # ── History ───────────────────────────────────────────────────────────
 HISTFILE="$XDG_STATE_HOME/zsh/history"
 HISTSIZE=10000
 SAVEHIST=10000
-mkdir -p "$(dirname "$HISTFILE")"
+[[ -d $HISTFILE:h ]] || mkdir -p -- "$HISTFILE:h"
 
 setopt INC_APPEND_HISTORY        # write each command immediately
 setopt SHARE_HISTORY             # all shells share one history
@@ -26,17 +26,46 @@ setopt INTERACTIVE_COMMENTS      # allow # comments in interactive shells
 autoload -U colors && colors
 autoload -Uz compinit
 zmodload zsh/complist
-mkdir -p "$XDG_CACHE_HOME/zsh"
-# Full compinit re-audits every completion dir on each shell; -C trusts
-# the dump, so only re-audit when the dump is older than 24 h.
+# Never share compiled code across Zsh versions.
+_zcache="$XDG_CACHE_HOME/zsh/$ZSH_VERSION"
 () {
     setopt local_options extended_glob
-    local dump="$XDG_CACHE_HOME/zsh/zcompdump"
-    if [[ -n ${dump}(#qN.mh-24) ]]; then
+    [[ -d $_zcache ]] || mkdir -pm 700 -- "$_zcache" 2>/dev/null
+    if [[ -z ${_zcache}(#qN/U^WI) || -z ${_zcache:h}(#qN/U^WI) || ! -w $_zcache ]] ||
+       ! zmodload zsh/stat; then
+        _zcache=''
+    fi
+}
+
+# Compile beside a cached source or symlink, never inside a package directory.
+_zcache_compile() {
+    local file=$1 tmp=$1.$$.zwc
+    local -A src zwc
+    zstat -H src -- "$file" || return 1
+    if [[ -s $file.zwc ]] && zstat -H zwc -- "$file.zwc" &&
+       (( zwc[mtime] >= src[ctime] && zwc[mtime] >= src[mtime] )) &&
+       zcompile -t "$file.zwc" &>/dev/null; then
+        return 0
+    fi
+    zcompile -U "$tmp" "$file" && mv -f -- "$tmp" "$file.zwc"
+}
+
+() {
+    setopt local_options extended_glob
+    local dump="$_zcache/zcompdump"
+    if [[ -z $_zcache ]]; then
+        compinit -D
+        return
+    fi
+    local header
+    if [[ -s $dump && -n ${dump}(#qN.mh-24) ]] &&
+       read -r header < "$dump" && [[ $header == '#files: '*'version: '$ZSH_VERSION ]]; then
         compinit -C -d "$dump"
     else
-        compinit -d "$dump"
+        # An unchanged dump is not rewritten after the daily security audit.
+        compinit -d "$dump" && [[ -s $dump ]] && touch -- "$dump"
     fi
+    [[ -s $dump ]] && _zcache_compile "$dump" 2>/dev/null
 }
 
 # Case-insensitive completion, group results by tag.
@@ -69,10 +98,36 @@ bindkey '^P' up-line-or-beginning-search
 bindkey '^N' down-line-or-beginning-search
 
 # ── Plugins (installed via pacman) ────────────────────────────────────
-[ -r /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ] \
-    && source /usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-[ -r /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ] \
-    && source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+_plugins=/usr/share/zsh/plugins
+_suggestions=$_plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
+_zcache_plugin() {
+    [[ -d $2:h ]] || mkdir -p -- "$2:h" || return
+    [[ $2 -ef $1 ]] || ln -sf -- "$1" "$2" || return
+    _zcache_compile "$2"
+}
+() {
+    [[ -n $_zcache ]] || return
+    local src link
+    if [[ -r $_suggestions ]]; then
+        link=$_zcache/${_suggestions:t}
+        _zcache_plugin "$_suggestions" "$link" && _suggestions=$link
+    fi
+    [[ -z $ZSH_HIGHLIGHT_HIGHLIGHTERS_DIR ]] || return
+    local -a files=($_plugins/zsh-syntax-highlighting/highlighters/*/*-highlighter.zsh(N))
+    (( $#files )) || return
+    for src in $files; do
+        link=$_zcache/highlighters/${src:h:t}/${src:t}
+        _zcache_plugin "$src" "$link" || return
+    done
+    local -a dirs=($_zcache/highlighters/*(N/))
+    (( $#dirs == $#files )) || return
+    ZSH_HIGHLIGHT_HIGHLIGHTERS_DIR=$_zcache/highlighters
+} 2>/dev/null
+[[ -r $_plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] &&
+    source "$_plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+[[ -r $_suggestions ]] && source "$_suggestions"
+unset _plugins _suggestions
+unfunction _zcache_compile _zcache_plugin
 
 # Subtle autosuggest color on near-black background.
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=#5a5a66"
@@ -120,9 +175,22 @@ alias zreload='exec zsh -l'
 alias awake='swayfx-keep-awake'
 
 # ── Prompt: starship ──────────────────────────────────────────────────
-if command -v starship >/dev/null 2>&1; then
-    eval "$(starship init zsh)"
+if (( $+commands[starship] )); then
+    # Cache the generated shell code, not the prompt or session key.
+    _starship_init() {
+        local -A info
+        [[ -n $_zcache ]] && zstat -H info -- "$commands[starship]" || return 1
+        local init="$_zcache/starship-$info[device]-$info[inode]-$info[ctime].zsh"
+        if [[ ! -s $init ]]; then
+            starship init zsh >| "$init.$$" && [[ -s $init.$$ ]] &&
+                mv -f -- "$init.$$" "$init" || return 1
+        fi
+        source "$init" && (( $+functions[prompt_starship_precmd] ))
+    }
+    _starship_init 2>/dev/null || eval "$(starship init zsh)"
+    unfunction _starship_init
 fi
+unset _zcache
 
 # Keep Starship's add_newline=false, but separate command output from
 # the next prompt after the command has finished (except clear/reset).

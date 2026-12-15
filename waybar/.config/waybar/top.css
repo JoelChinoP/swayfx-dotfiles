@@ -55,6 +55,46 @@ window#waybar {
 
 #battery {
   font-size: 16px;
+  padding-left: 40px;
+  background-size: 24px 16px;
+  background-position: 9px center;
+  background-repeat: no-repeat;
+}
+
+#battery.level10 { background-image: -gtk-recolor(url("icons/battery-10-symbolic.svg")); }
+#battery.critical,
+#battery.level20 { background-image: -gtk-recolor(url("icons/battery-20-symbolic.svg")); }
+#battery.warning { background-image: -gtk-recolor(url("icons/battery-30-symbolic.svg")); }
+#battery.level40 { background-image: -gtk-recolor(url("icons/battery-40-symbolic.svg")); }
+#battery.level50 { background-image: -gtk-recolor(url("icons/battery-50-symbolic.svg")); }
+#battery.level60 { background-image: -gtk-recolor(url("icons/battery-60-symbolic.svg")); }
+#battery.level70 { background-image: -gtk-recolor(url("icons/battery-70-symbolic.svg")); }
+#battery.level80 { background-image: -gtk-recolor(url("icons/battery-80-symbolic.svg")); }
+#battery.level90 { background-image: -gtk-recolor(url("icons/battery-90-symbolic.svg")); }
+#battery.level100 { background-image: -gtk-recolor(url("icons/battery-100-symbolic.svg")); }
+
+/* Keep the bolt above the fill, without shifting the percentage. */
+#battery.charging.level10 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-10-symbolic.svg")); }
+#battery.charging.critical,
+#battery.charging.level20 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-20-symbolic.svg")); }
+#battery.charging.warning { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-30-symbolic.svg")); }
+#battery.charging.level40 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-40-symbolic.svg")); }
+#battery.charging.level50 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-50-symbolic.svg")); }
+#battery.charging.level60 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-60-symbolic.svg")); }
+#battery.charging.level70 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-70-symbolic.svg")); }
+#battery.charging.level80 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-80-symbolic.svg")); }
+#battery.charging.level90 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-90-symbolic.svg")); }
+#battery.charging.level100 { background-image: url("icons/charging.svg"), -gtk-recolor(url("icons/battery-100-symbolic.svg")); }
+
+#custom-awake {
+  min-width: 20px;
+  background-image: url("icons/awake-off.svg");
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+#custom-awake.on {
+  background-image: url("icons/awake-on.svg");
 }
 
 #pulseaudio,
@@ -117,7 +157,6 @@ window#waybar {
 #bluetooth.no-controller,
 #network.disabled,
 #pulseaudio.sink-muted,
-#custom-awake.off,
 #custom-gammastep.off,
 #custom-touchpad.off {
   color: #6c7086;
@@ -148,14 +187,19 @@ window#waybar {
 /* @warn */
 
 #battery.warning,
-#custom-awake.on {
+#battery.level20 {
   color: #f9e2af;
 }
 
 #battery.critical,
+#battery.level10,
 #network.disconnected,
 #custom-notifications.dnd {
   color: #f38ba8;
+}
+
+#custom-cpucap {
+  font-size: 20px;
 }
 
 #custom-cpucap.battery {

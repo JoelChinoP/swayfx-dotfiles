@@ -46,6 +46,7 @@ fi
         run("--lid-closed")
         run("--lid-open")
     run("--lid-open")
+    assert json.loads(run("--status").stdout) == inactive, "A leftover lock must not enable Awake"
     assert log.read_text().splitlines() == [
         "output eDP-1 power off",
         "output eDP-1 power on",

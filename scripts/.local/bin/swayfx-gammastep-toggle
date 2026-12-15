@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Habilita o deshabilita gammastep y notifica a waybar para actualizar el icono.
+# Verified against: gammastep(1), pidwait(1), waybar-custom(5)
+# Reviewed: 2026-12-15
 set -euo pipefail
 
-if pgrep -x gammastep >/dev/null 2>&1; then
-    pkill -x gammastep
+exec 9>"$XDG_RUNTIME_DIR/swayfx-gammastep.lock"
+flock -n 9 || exit 0
+session=(-u "$UID" --env "SWAYSOCK=$SWAYSOCK" -x)
+
+if pkill "${session[@]}" gammastep; then
+    # The process remains visible during fade-out. It may also exit before pidwait.
+    timeout 5 pidwait "${session[@]}" gammastep || true
 else
-    gammastep >/dev/null 2>&1 &
+    gammastep 9>&- </dev/null >/dev/null 2>&1 &
     disown
+    sleep 0.15
 fi
 
-# Espera breve para que gammastep arranque/muera antes de que waybar consulte su estado.
-sleep 0.15
-
-# SIGRTMIN+3 actualiza el módulo custom/gammastep.
-# kill con pgrep es más fiable que pkill para señales RTMIN en bash.
-kill -SIGRTMIN+3 $(pgrep -x waybar) 2>/dev/null || true
+pkill -RTMIN+3 "${session[@]}" waybar || true

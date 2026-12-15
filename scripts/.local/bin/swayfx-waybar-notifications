@@ -37,22 +37,37 @@ if [[ "${1:-}" == --activate ]]; then
     exit 0
 fi
 
-if ! command -v makoctl >/dev/null 2>&1; then
-    json "\\uf0f3" "off" "Notifications unavailable"
+if ! modes="$(makoctl mode 2>/dev/null)"; then
+    json "󰪑" "off" "Notifications unavailable"
     exit 0
 fi
 
-modes="$(makoctl mode 2>/dev/null || true)"
-
-if printf '%s\n' "$modes" | grep -qx 'do-not-disturb'; then
-    json "󰂛" "dnd" 'Do not disturb on\nRight-click: resume notifications'
+count=0
+if grep -qx 'do-not-disturb' <<< "$modes"; then
+    state=dnd
+elif ! count="$(notifications | jq -er '.data[0] | arrays | length')"; then
+    json "󰪑" "off" "Notifications unavailable"
+    exit 0
 else
-    count="$(notifications 2>/dev/null | jq -r '.data[0] | length' || true)"
-    if [[ "$count" == 1 ]]; then
-        json "󰂞 1" "has-notifications" '1 notification\nClick: dismiss\nRight-click: do not disturb'
-    elif [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]]; then
-        json "󰂞 $count" "has-notifications" "$count notifications\nClick: dismiss all\nRight-click: do not disturb"
+    state=default
+fi
+
+if [[ ${1:-} == --click || ${1:-} == --toggle-dnd ]]; then
+    if [[ $1 == --click && $count -gt 0 ]]; then
+        makoctl dismiss --all
     else
-        json "󰂜" "default" 'No notifications\nRight-click: do not disturb'
+        makoctl mode -t do-not-disturb >/dev/null
     fi
+    pkill -RTMIN+1 -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -x waybar || true
+    exit 0
+fi
+
+if [[ $state == dnd ]]; then
+    json "󰪑" "dnd" 'Do not disturb on\nClick to resume notifications'
+elif (( count > 0 )); then
+    label=notification
+    (( count == 1 )) || label=notifications
+    json "󰂞 $count" "has-notifications" "$count $label\nClick: dismiss all\nRight-click: do not disturb"
+else
+    json "󰂜" "default" 'No notifications\nClick: do not disturb'
 fi

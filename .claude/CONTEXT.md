@@ -142,7 +142,11 @@ Catppuccin. The project uses a neutral very-dark palette:
   indicators use `#6c7086`. Pending notifications use the accent color.
 - Separate connectivity, peripherals, system/power and session with thin
   dividers. Keep battery percentage inline and details in multiline tooltips.
+  Use ten horizontal SVG levels driven by native battery states. Overlay a
+  bolt only while charging, without moving the percentage or adding a poller.
   Hide Vesktop in the tray. Both network buttons focus or open one NMGUi window.
+  The bell dismisses visible notifications, or toggles Do Not Disturb when
+  empty or muted. Right-click always toggles Do Not Disturb.
 
 ### 4.3. Bottom bar
 
@@ -233,8 +237,9 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **Idle**: `swayidle`. Idle sleep, the lid switch, and both power menus use
   logind's `sleep` action: `suspend-then-hibernate` when hibernation is
   available, plain suspend otherwise.
-- **Temporary awake mode**: `awake` or clicking the always-visible cup pauses
-  idle timers and inhibits lid-triggered suspension. The cup turns amber and
+- **Temporary awake mode**: Off at session start. `awake` or clicking the
+  gray cup pauses idle timers and inhibits lid-triggered suspension.
+  An amber steaming cup indicates the active state and
   shows elapsed time on hover; click again or press Ctrl+C in the terminal to
   restore timers. While active, closing the lid powers
   off only active internal panels; opening it powers them back on. Sway switch
@@ -326,6 +331,10 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   (including some remote/tmux/editor workflows) is unavailable. Restore
   `clipboard-write = allow` and reload Ghostty to undo this mitigation;
   the README documents verification and an isolated opt-out window.
+  `Ctrl+Alt+Shift+V` runs the optional OpenCode ClipHop helper on demand
+  in Ghostty. It offers copied PDFs and images on PRIMARY for up to 30 s,
+  replacing the middle-click selection without changing Ctrl+C. The helper
+  ships with the OpenCode profile; no clipboard watcher is added.
   `swayfx-cliphist-menu` (fuzzel, `$mod+Ctrl+v`) shows pins first
   (`~/.local/share/swayfx-clipboard/pins/`, never trimmed), text and image
   thumbnails, and pastes on Enter via `wtype` (Ctrl+Shift+V for text in

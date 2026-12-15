@@ -113,22 +113,30 @@
     "on-click-middle": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
   },
   "battery": {
-    // Per-percentage alerts stay in swayfx-battery-alert because Waybar
-    // collapses all capacities at or below 15% into the critical state.
-    "format": "<span size='150%' line_height='0.9' rise='-1024'>{icon}</span>\u2009\u2009\u200a{capacity}%",
-    "format-charging": "<span size='150%' line_height='0.9' rise='-1024'>{icon}</span>\u2009\u2009\u200a{capacity}% 󱐋",
-    "format-plugged": "<span size='150%' line_height='0.9' rise='-1024'>{icon}</span>\u2009\u2009\u200a{capacity}% 󰚥",
+    // Recheck after adapter events: the battery status can lag behind AC.
+    "interval": 5,
+    "full-at-plugged": true,
+    "format": "{capacity}%",
+    "format-plugged": "{capacity}% 󰚥",
     "format-time": "{H}h {M}m",
     "tooltip-format": "Battery: {capacity}%\nPower: {power:.1f} W",
     "tooltip-format-discharging": "Battery: {capacity}%\nEstimated time left: {time}\nPower draw: {power:.1f} W",
     "tooltip-format-charging": "Charging · {capacity}%\nTime to full: {time}\nPower: {power:.1f} W",
     "tooltip-format-plugged": "Plugged in\nBattery: {capacity}%",
     "tooltip-format-full": "Fully charged\nBattery: {capacity}%",
-    // Reserve the empty outline for the lowest tenth of the battery.
-    "format-icons": ["", "", "", "", "", "", "", "", "", ""],
+    // Two colors share the 20% SVG. Alerts remain in swayfx-battery-alert.
     "states": {
+      "level10": 10,
+      "critical": 15,
+      "level20": 20,
       "warning": 30,
-      "critical": 15
+      "level40": 40,
+      "level50": 50,
+      "level60": 60,
+      "level70": 70,
+      "level80": 80,
+      "level90": 90,
+      "level100": 100
     }
   },
   "custom/awake": {
@@ -154,7 +162,8 @@
   "custom/gammastep": {
     "exec": "bash ~/.local/bin/swayfx-waybar-gammastep",
     "return-type": "json",
-    "interval": "once",
+    "interval": 60,
+    "exec-on-event": false,
     "signal": 3,
     "on-click": "bash ~/.local/bin/swayfx-gammastep-toggle"
   },
@@ -165,8 +174,9 @@
     // cubre descartes (mako no tiene hook de dismiss).
     "interval": 3,
     "signal": 1,
-    "on-click": "makoctl dismiss --all",
-    "on-click-right": "makoctl mode -t do-not-disturb"
+    "exec-on-event": false,
+    "on-click": "~/.local/bin/swayfx-waybar-notifications --click",
+    "on-click-right": "~/.local/bin/swayfx-waybar-notifications --toggle-dnd"
   },
   "custom/power": {
     "format": "󰐥",

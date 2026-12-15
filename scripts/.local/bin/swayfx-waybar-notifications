@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verified against: waybar-custom(5), makoctl(1), https://github.com/emersion/mako/blob/v1.11.0/dbus/mako.c
-# Reviewed: 2026-12-14
+# Reviewed: 2026-12-15
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -38,21 +38,21 @@ if [[ "${1:-}" == --activate ]]; then
 fi
 
 if ! command -v makoctl >/dev/null 2>&1; then
-    json "\\uf0f3" "off" "makoctl no está disponible"
+    json "\\uf0f3" "off" "Notifications unavailable"
     exit 0
 fi
 
 modes="$(makoctl mode 2>/dev/null || true)"
 
 if printf '%s\n' "$modes" | grep -qx 'do-not-disturb'; then
-    json "\\uf1f6" "dnd" "No molestar activado"
+    json "󰂛" "dnd" 'Do not disturb on\nRight-click: resume notifications'
 else
     count="$(notifications 2>/dev/null | jq -r '.data[0] | length' || true)"
     if [[ "$count" == 1 ]]; then
-        json "\\uf0f3 1" "has-notifications" "1 notificación"
+        json "󰂞 1" "has-notifications" '1 notification\nClick: dismiss\nRight-click: do not disturb'
     elif [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 ]]; then
-        json "\\uf0f3 $count" "has-notifications" "$count notificaciones"
+        json "󰂞 $count" "has-notifications" "$count notifications\nClick: dismiss all\nRight-click: do not disturb"
     else
-        json "\\uf0f3" "default" "Sin notificaciones pendientes"
+        json "󰂜" "default" 'No notifications\nRight-click: do not disturb'
     fi
 fi

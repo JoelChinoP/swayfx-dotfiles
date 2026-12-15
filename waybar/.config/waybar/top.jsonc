@@ -1,5 +1,5 @@
 // Verified against: waybar(5), waybar-tray(5), waybar-clock(5), waybar-battery(5), waybar-sway-workspaces(5)
-// Reviewed: 2026-12-14
+// Reviewed: 2026-12-15
 {
   "name": "top",
   "layer": "top",
@@ -18,19 +18,21 @@
     "clock"
   ],
   "modules-right": [
-    "network",
     "tray",
+    "network",
+    "bluetooth",
     "pulseaudio",
-    "battery",
-    "custom/cpucap",
     "custom/touchpad",
     "custom/gammastep",
+    "custom/cpucap",
+    "custom/awake",
+    "battery",
     "custom/notifications",
     "custom/power"
   ],
   "custom/distro": {
     "format": "󰣇",
-    "tooltip": false,
+    "tooltip-format": "Applications",
     "on-click": "fuzzel"
   },
   "sway/workspaces": {
@@ -63,57 +65,78 @@
     }
   },
   "tray": {
-    "ignore-list": ["nm-applet"],
-    "orders": { "blueman": -1 }
+    "ignore-list": ["nm-applet", "blueman", "vesktop"],
+    "icon-size": 16,
+    "spacing": 8
+  },
+  "bluetooth": {
+    "format-disabled": "󰂲",
+    "format-off": "󰂲",
+    "format-no-controller": "󰂲",
+    "format-on": "󰂯",
+    "format-connected": "󰂱",
+    "tooltip-format": "Bluetooth off",
+    "tooltip-format-no-controller": "Bluetooth unavailable\nNo adapter detected",
+    "tooltip-format-on": "Bluetooth on\nNo devices connected",
+    "tooltip-format-connected": "Bluetooth · Connected: {num_connections}\n{device_enumerate}",
+    "tooltip-format-enumerate-connected": "{device_alias}",
+    "tooltip-format-enumerate-connected-battery": "{device_alias} · {device_battery_percentage}%",
+    "on-click": "swaymsg -q '[app_id=\"^blueman-manager$\"] focus' || flock -n \"$XDG_RUNTIME_DIR/waybar-bluetooth.lock\" blueman-manager"
   },
   "network": {
-    "format-wifi": "󰤨 {signalStrength}%",
-    "format-ethernet": "󰈀 {ifname}",
-    "format-linked": "󰈀 (sin IP)",
+    "format-wifi": "{icon}",
+    "format-icons": ["󰤟", "󰤢", "󰤥", "󰖩"],
+    "format-ethernet": "󰈀",
+    "format-linked": "󰈁",
+    "format-disabled": "󰤮",
     "format-disconnected": "󰤭",
-    "tooltip-format-wifi": "{essid} ({signalStrength}%)  {ipaddr}",
-    "tooltip-format-ethernet": "{ifname}: {ipaddr}/{cidr}",
-    "tooltip-format-disconnected": "Desconectado",
-    "on-click": "nmgui",
-    "on-click-right": "nm-connection-editor"
+    "tooltip-format": "Waiting for an IP address",
+    "tooltip-format-wifi": "Wi-Fi · {essid}\nSignal: {signalStrength}%\nIP: {ipaddr}",
+    "tooltip-format-ethernet": "Ethernet · {ifname}\nIP: {ipaddr}/{cidr}",
+    "tooltip-format-disabled": "Network disabled",
+    "tooltip-format-disconnected": "Disconnected",
+    "on-click": "swaymsg -q '[app_id=\"^com[.]network[.]manager$\"] focus' || flock -n \"$XDG_RUNTIME_DIR/waybar-network.lock\" nmgui",
+    "on-click-right": "swaymsg -q '[app_id=\"^com[.]network[.]manager$\"] focus' || flock -n \"$XDG_RUNTIME_DIR/waybar-network.lock\" nmgui"
   },
   "pulseaudio": {
-    "format": "{icon} {volume}%",
+    "format": "{icon}",
+    "format-bluetooth": "󰥰",
     "format-muted": "󰝟",
+    "tooltip-format": "Volume: {volume}%\nScroll: adjust volume\nMiddle-click: mute or unmute",
     "format-icons": [
       "󰕿",
       "󰖀",
       "󰕾"
     ],
     "scroll-step": 5,
-    "on-click": "pavucontrol",
+    "on-click": "swaymsg -q '[app_id=\"^(org[.]pulseaudio[.])?pavucontrol$\"] focus' || flock -n \"$XDG_RUNTIME_DIR/waybar-audio.lock\" pavucontrol",
     "on-click-middle": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
   },
   "battery": {
     // Per-percentage alerts stay in swayfx-battery-alert because Waybar
     // collapses all capacities at or below 15% into the critical state.
-    "format": "{icon} {capacity}%",
-    "format-discharging": "{icon} {capacity}% ({time})",
-    "format-charging": "󰂄 {capacity}% ({time})",
-    "format-plugged": "󰚥 {capacity}%",
+    "format": "<span size='150%' line_height='0.9' rise='-1024'>{icon}</span>\u2009\u2009\u200a{capacity}%",
+    "format-charging": "<span size='150%' line_height='0.9' rise='-1024'>{icon}</span>\u2009\u2009\u200a{capacity}% 󱐋",
+    "format-plugged": "<span size='150%' line_height='0.9' rise='-1024'>{icon}</span>\u2009\u2009\u200a{capacity}% 󰚥",
     "format-time": "{H}h {M}m",
-    "tooltip-format": "{timeTo} — {power:.1f}W",
-    "format-icons": [
-      "󰁺",
-      "󰁻",
-      "󰁼",
-      "󰁽",
-      "󰁾",
-      "󰁿",
-      "󰂀",
-      "󰂁",
-      "󰂂",
-      "󰁹"
-    ],
+    "tooltip-format": "Battery: {capacity}%\nPower: {power:.1f} W",
+    "tooltip-format-discharging": "Battery: {capacity}%\nEstimated time left: {time}\nPower draw: {power:.1f} W",
+    "tooltip-format-charging": "Charging · {capacity}%\nTime to full: {time}\nPower: {power:.1f} W",
+    "tooltip-format-plugged": "Plugged in\nBattery: {capacity}%",
+    "tooltip-format-full": "Fully charged\nBattery: {capacity}%",
+    // Reserve the empty outline for the lowest tenth of the battery.
+    "format-icons": ["", "", "", "", "", "", "", "", "", ""],
     "states": {
       "warning": 30,
       "critical": 15
     }
+  },
+  "custom/awake": {
+    "exec": "~/.local/bin/swayfx-keep-awake --status",
+    "return-type": "json",
+    "interval": 60,
+    "signal": 5,
+    "on-click": "~/.local/bin/swayfx-keep-awake --toggle"
   },
   "custom/cpucap": {
     "exec": "bash ~/.local/bin/swayfx-cpu-cap",
@@ -147,7 +170,7 @@
   },
   "custom/power": {
     "format": "󰐥",
-    "tooltip": false,
+    "tooltip-format": "Power menu\nLock, suspend, restart or shut down",
     "on-click": "bash ~/.local/bin/swayfx-powermenu"
   }
 }

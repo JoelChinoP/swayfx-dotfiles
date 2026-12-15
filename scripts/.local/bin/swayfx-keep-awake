@@ -2,12 +2,28 @@
 # Temporarily disable idle actions; a closed lid powers off only the panel.
 #
 # Verified against: systemd-inhibit(1), swayidle(1), sway(5), sway-output(5)
-# Reviewed: 2026-11-04
+# Reviewed: 2026-12-15
 
 set -euo pipefail
 IFS=$'\n\t'
 
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+LOCK="$RUNTIME_DIR/swayfx-keep-awake.lock"
+
+refresh_bar() {
+    pkill -RTMIN+5 -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -x waybar || true
+}
+
+awake_owner() {
+    local pid
+    while read -r pid; do
+        if [[ /proc/$pid/fd/9 -ef "$LOCK" ]]; then
+            echo "$pid"
+            return 0
+        fi
+    done < <(pgrep -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -f '^([^ ]*/)?bash ([^ ]*/)?swayfx-keep-awake$')
+    return 1
+}
 
 power_internal_panels() {
     local power="$1" outputs output
@@ -22,8 +38,32 @@ power_internal_panels() {
 
 # Called by Sway's lid bindings, including while manually locked.
 case "${1:-}" in
+    --toggle)
+        if awake_owner >/dev/null; then
+            exec "$0" --stop
+        fi
+        exec "$0" --start ;;
+    --start)
+        exec setsid -f "$0" </dev/null >/dev/null 2>&1 ;;
+    --status)
+        if ! owner="$(awake_owner)" || ! seconds="$(ps -o etimes= -p "$owner")"; then
+            printf '%s\n' '{"text":"󰛊","class":"off","tooltip":"Awake off\nNormal idle timers apply."}'
+            exit
+        fi
+        printf '{"text":"󰅶","class":"on","tooltip":"Awake on · %dh %02dmin\\nNo automatic lock or sleep.\\nClosing the lid only turns off\\nthe built-in display."}\n' \
+            "$((seconds / 3600))" "$((seconds / 60 % 60))"
+        exit ;;
+    --stop)
+        owner="$(awake_owner)" || exit 0
+        # End only the inhibited command; the owner restores its saved timers.
+        inhibitor="$(pgrep -P "$owner" -x systemd-inhibit)" || exit 0
+        pkill -TERM -P "$inhibitor" -x 'swaymsg|sleep' || exit 0
+        # Older terminal sessions do not refresh Waybar on exit.
+        flock -w 2 "$LOCK" true || true
+        refresh_bar
+        exit ;;
     --lid-closed)
-        exec 8>"$RUNTIME_DIR/swayfx-keep-awake.lock"
+        exec 8>"$LOCK"
         flock -n 8 && exit 0
         power_internal_panels off
         exit ;;
@@ -32,17 +72,17 @@ case "${1:-}" in
         power_internal_panels on
         exit ;;
     "") ;;
-    *) printf 'usage: swayfx-keep-awake [--lid-closed|--lid-open]\n' >&2; exit 2 ;;
+    *) printf 'usage: swayfx-keep-awake [--toggle|--start|--stop|--status|--lid-closed|--lid-open]\n' >&2; exit 2 ;;
 esac
 
-exec 9>"$RUNTIME_DIR/swayfx-keep-awake.lock"
+exec 9>"$LOCK"
 if ! flock -n 9; then
     printf 'El modo sin bloqueo ya esta activo en otra terminal.\n' >&2
     exit 1
 fi
 
 timer_pids() {
-    pgrep -u "$UID" -f '^([^ ]*/)?swayidle -w timeout '
+    pgrep -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -f '^([^ ]*/)?swayidle -w timeout '
 }
 mapfile -t SWAYIDLE_PIDS < <(timer_pids || true)
 if (( ${#SWAYIDLE_PIDS[@]} > 1 )); then
@@ -68,21 +108,18 @@ restore_idle() {
     STATUS=$?
     trap - EXIT HUP INT TERM
 
-    if ! power_internal_panels on; then
+    if [[ -S "$SWAYSOCK" ]] && ! power_internal_panels on; then
         printf '\nNo se pudo encender el panel interno.\n' >&2
         STATUS=1
     fi
 
     if [[ -n "${INHIBITOR_PID:-}" ]] && kill -0 "$INHIBITOR_PID" 2>/dev/null; then
-        kill "$INHIBITOR_PID" 2>/dev/null || true
+        pkill -TERM -P "$INHIBITOR_PID" -x swaymsg 2>/dev/null || kill "$INHIBITOR_PID" 2>/dev/null || true
         wait "$INHIBITOR_PID" 2>/dev/null || true
     fi
 
-    flock -u 9
-    exec 9>&-
-
-    if (( ${#SWAYIDLE_COMMAND[@]} > 0 )) && ! timer_pids >/dev/null; then
-        setsid -f "${SWAYIDLE_COMMAND[@]}" >/dev/null 2>&1
+    if [[ -S "$SWAYSOCK" ]] && (( ${#SWAYIDLE_COMMAND[@]} > 0 )) && ! timer_pids >/dev/null; then
+        setsid -f "${SWAYIDLE_COMMAND[@]}" 9>&- >/dev/null 2>&1
         for _ in {1..20}; do
             timer_pids >/dev/null && break
             sleep 0.05
@@ -98,6 +135,8 @@ restore_idle() {
         printf '\nModo temporal finalizado.\n'
     fi
 
+    exec 9>&-
+    refresh_bar
     exit "$STATUS"
 }
 
@@ -111,7 +150,7 @@ systemd-inhibit \
     --who=swayfx-keep-awake \
     --why="Trabajo temporal con la tapa cerrada" \
     --mode=block \
-    sleep infinity &
+    swaymsg -m -t subscribe '["shutdown"]' 9>&- >/dev/null &
 INHIBITOR_PID=$!
 sleep 0.1
 if ! kill -0 "$INHIBITOR_PID" 2>/dev/null; then
@@ -135,4 +174,5 @@ printf '%s\n' \
     '- El bloqueo manual de Waybar sigue disponible y no apagara la pantalla.' \
     '- Pulsa Ctrl+C para volver al modo normal.'
 
+refresh_bar
 wait "$INHIBITOR_PID"

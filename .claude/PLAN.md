@@ -970,11 +970,12 @@ output * bg ~/.config/sway/wallpaper.png fill
 
   "modules-left":   ["custom/distro", "sway/workspaces", "sway/mode"],
   "modules-center": ["clock"],
-  "modules-right":  ["network", "pulseaudio", "battery",
-                     "custom/cpucap", "custom/touchpad", "custom/gammastep",
+  "modules-right":  ["tray", "network", "bluetooth",
+                     "pulseaudio", "custom/touchpad", "custom/gammastep",
+                     "custom/cpucap", "custom/awake", "battery",
                      "custom/notifications", "custom/power"],
 
-  "custom/distro":   { "format": "󰣇", "tooltip": false, "on-click": "fuzzel" },
+  "custom/distro":   { "format": "󰣇", "tooltip-format": "Applications", "on-click": "fuzzel" },
   "sway/workspaces": { "format": "{name}", "disable-scroll": true,
                         "sort-by-number": true, "all-outputs": false },
   "clock":           { "format": "<b>{:%H:%M}</b>", "tooltip": false,

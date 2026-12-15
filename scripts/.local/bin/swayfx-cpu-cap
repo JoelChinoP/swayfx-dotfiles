@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verified against: waybar-custom(5), Linux power_supply sysfs
-# Reviewed: 2026-08-26
+# Reviewed: 2026-12-15
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -22,13 +22,11 @@ has_ac_power() {
 }
 
 if has_ac_power; then
-    text="3.4GHz"
     class="ac"
-    tooltip="CPU con cargador: limite 3.4 GHz"
+    tooltip='CPU · Plugged in\nFrequency limit: 3.4 GHz'
 else
-    text="2.0GHz"
     class="battery"
-    tooltip="CPU en bateria: limite 2.0 GHz, boost desactivado"
+    tooltip='CPU · On battery\nFrequency limit: 2.0 GHz'
 fi
 
-printf '{"text":"%s","class":"%s","tooltip":"%s"}\n' "$text" "$class" "$tooltip"
+printf '{"text":"󰍛","class":"%s","tooltip":"%s"}\n' "$class" "$tooltip"

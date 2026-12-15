@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Emite estado JSON para el módulo custom/gammastep de waybar.
+# Verified against: waybar-custom(5), gammastep(1)
+# Reviewed: 2026-12-15
 if pgrep -x gammastep >/dev/null 2>&1; then
-    printf '{"text":"󰛨","tooltip":"Filtro activo — clic para desactivar","class":"on"}\n'
+    printf '%s\n' '{"text":"󰖔","tooltip":"Blue light filter on\nWarmer screen colors","class":"on"}'
 else
-    printf '{"text":"󰛨","tooltip":"Sin filtro de luz azul — clic para activar","class":"off"}\n'
+    printf '%s\n' '{"text":"󰽥","tooltip":"Blue light filter off\nNormal screen colors","class":"off"}'
 fi

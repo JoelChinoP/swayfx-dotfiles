@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Emite JSON para el módulo custom/touchpad de waybar.
 # Verified against: sway-input(5), sway-ipc(7)
-# Reviewed: 2026-12-14
+# Reviewed: 2026-12-15
 set -euo pipefail
 
 swaymsg -t get_inputs 2>/dev/null | python3 -c "
@@ -20,20 +20,18 @@ has_mouse = any(
 tp = next((d for d in data if d.get('type') == 'touchpad'), None)
 
 if tp is None:
-    out = {'text': '', 'tooltip': 'Sin touchpad', 'class': 'absent'}
+    out = {'text': '', 'tooltip': 'No touchpad detected', 'class': 'absent'}
 else:
     se = tp.get('libinput', {}).get('send_events', 'enabled')
-    mouse = ' · Mouse conectado' if has_mouse else ''
-
-    if se == 'enabled':
-        out = {'text': '󰍽', 'tooltip': f'Touchpad activo{mouse} — clic: desactivar · derecho: automático', 'class': 'on'}
-    elif se == 'disabled':
-        out = {'text': '󰍾', 'tooltip': f'Touchpad inactivo{mouse} — clic: activar · derecho: automático', 'class': 'off'}
+    auto = se == 'disabled_on_external_mouse'
+    active = se == 'enabled' or (auto and not has_mouse)
+    lines = ['Touchpad on' if active else 'Touchpad off']
+    if auto:
+        lines.append('Auto: mouse connected' if has_mouse else 'Auto: no mouse connected')
     else:
-        if has_mouse:
-            out = {'text': '󰍾', 'tooltip': 'Touchpad auto · Mouse conectado — clic: forzar activo', 'class': 'off'}
-        else:
-            out = {'text': '󰍽', 'tooltip': 'Touchpad auto · Sin mouse — clic: desactivar', 'class': 'on'}
+        lines.append('Right-click: auto mode\\nDisables the touchpad when\\na mouse is connected.')
+    out = {'text': '󰍽' if active else '󰍾', 'tooltip': '\\n'.join(lines),
+           'class': 'on' if active else 'off'}
 
 print(json.dumps(out, ensure_ascii=False))
-" 2>/dev/null || printf '{"text":"󰍽","tooltip":"Error","class":"error"}\n'
+" 2>/dev/null || printf '{"text":"󰍾","tooltip":"Touchpad status unavailable","class":"error"}\n'

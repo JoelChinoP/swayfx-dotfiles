@@ -1,7 +1,7 @@
 /* Top bar — estilo cinta (ribbon)
  * No usa _pill.css; el bar es opaco edge-to-edge.
  * Verified against: waybar(5)
- * Reviewed: 2026-12-14
+ * Reviewed: 2026-12-15
  */
 
 * {
@@ -34,9 +34,11 @@ window#waybar {
 #clock,
 #custom-waycal,
 #network,
+#bluetooth,
 #tray,
 #pulseaudio,
 #battery,
+#custom-awake,
 #custom-cpucap,
 #custom-gammastep,
 #custom-touchpad,
@@ -47,25 +49,41 @@ window#waybar {
   padding: 0 9px;
 }
 
+.modules-right label {
+  font-size: 18px;
+}
+
+#battery {
+  font-size: 16px;
+}
+
 #pulseaudio,
-#custom-touchpad,
+#custom-cpucap,
 #custom-notifications {
-  margin-left: 10px;
+  margin-left: 6px;
+  padding-left: 15px;
+  background-image: linear-gradient(#6c7086, #6c7086);
+  background-size: 1px 16px;
+  background-position: left center;
+  background-repeat: no-repeat;
 }
 
 #custom-distro:hover,
 #clock:hover,
 #network:hover,
+#bluetooth:hover,
 #pulseaudio:hover,
+#battery:hover,
+#custom-awake:hover,
 #custom-gammastep:hover,
 #custom-touchpad:hover,
 #custom-notifications:hover,
 #custom-power:hover {
-  background: #15151a;
+  background-color: #15151a;
 }
 
 #custom-distro {
-  font-size: 16px;
+  font-size: 18px;
   padding: 0 10px;
 }
 
@@ -94,6 +112,12 @@ window#waybar {
 }
 
 #workspaces button.empty,
+#bluetooth.disabled,
+#bluetooth.off,
+#bluetooth.no-controller,
+#network.disabled,
+#pulseaudio.sink-muted,
+#custom-awake.off,
 #custom-gammastep.off,
 #custom-touchpad.off {
   color: #6c7086;
@@ -123,19 +147,23 @@ window#waybar {
 
 /* @warn */
 
-#battery.warning {
+#battery.warning,
+#custom-awake.on {
   color: #f9e2af;
 }
 
 #battery.critical,
+#network.disconnected,
 #custom-notifications.dnd {
   color: #f38ba8;
 }
 
-#custom-cpucap {
+#custom-cpucap.battery {
   color: #9a9aa6;
 }
 
+#bluetooth.connected,
+#battery.charging,
 #custom-notifications.has-notifications {
   color: #89b4fa;
 }
@@ -152,4 +180,18 @@ window#waybar {
   min-width: 0;
   padding: 0;
   margin: 0;
+}
+
+tooltip {
+  background: #000000;
+  border: 1px solid #6c7086;
+  border-radius: 8px;
+}
+
+tooltip label {
+  color: #cdd6f4;
+  font-family: "Inter", sans-serif;
+  font-size: 16px;
+  font-weight: 500;
+  padding: 5px 8px;
 }

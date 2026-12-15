@@ -30,13 +30,15 @@ fi
 """)
     mock.chmod(0o755)
     env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
-               XDG_RUNTIME_DIR=str(root), TEST_OUTPUTS=str(outputs),
+               XDG_RUNTIME_DIR=str(root), SWAYSOCK=str(root / "socket"), TEST_OUTPUTS=str(outputs),
                TEST_LOG=str(log))
 
     def run(action, check=True):
         return subprocess.run(["bash", str(script), action], env=env,
                               check=check, capture_output=True, text=True)
 
+    inactive = json.loads(run("--status").stdout)
+    assert inactive["text"] and inactive["class"] == "off"
     run("--lid-closed")
     assert not log.exists(), "Closing the lid outside awake must not change power"
     with (root / "swayfx-keep-awake.lock").open("w") as lock:

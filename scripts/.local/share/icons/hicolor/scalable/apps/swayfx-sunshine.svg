@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Launcher icon for swayfx-sunshine: a sun rising inside a display, cast outward. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f1f24"/>
+      <stop offset="1" stop-color="#0e0e10"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.45" r="0.6">
+      <stop offset="0" stop-color="#fff1c9"/>
+      <stop offset="0.55" stop-color="#f9e2af"/>
+      <stop offset="1" stop-color="#fab387"/>
+    </radialGradient>
+    <clipPath id="screen">
+      <rect x="12" y="14" width="40" height="27" rx="3"/>
+    </clipPath>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#tile)" stroke="#2a2a31" stroke-width="1.5"/>
+  <g clip-path="url(#screen)">
+    <rect x="12" y="14" width="40" height="27" fill="#15151a"/>
+    <g stroke="#f9e2af" stroke-width="2.2" stroke-linecap="round" opacity="0.85">
+      <path d="M32 22v-4M23.5 25.5l-2.8-2.8M40.5 25.5l2.8-2.8M19 33h-4M45 33h4"/>
+    </g>
+    <circle cx="32" cy="37" r="9" fill="url(#sun)"/>
+  </g>
+  <rect x="12" y="14" width="40" height="27" rx="3" fill="none" stroke="#e6e6e6" stroke-width="2.4"/>
+  <path d="M26 48h12M32 41.5V48" stroke="#e6e6e6" stroke-width="2.4" stroke-linecap="round"/>
+  <g fill="none" stroke="#89b4fa" stroke-width="2.2" stroke-linecap="round">
+    <path d="M46 47a5 5 0 0 1 5 5"/>
+    <path d="M46 42a10 10 0 0 1 10 10"/>
+  </g>
+  <circle cx="46.5" cy="51.5" r="1.6" fill="#89b4fa"/>
+</svg>

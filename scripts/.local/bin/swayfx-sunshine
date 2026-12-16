@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verified against: https://github.com/LizardByte/Sunshine/blob/v2026.914.233613/docs/configuration.md
-# Reviewed: 2026-12-15
+# Verified against: https://github.com/SunshineStream/Sunshine/blob/v2026.914.233613/src/nvhttp.cpp
+# Reviewed: 2026-12-16
 set -euo pipefail
 IFS=$'\n\t'
 umask 077
@@ -17,6 +17,7 @@ digest=6f80297a853bcf8cda114ff131b5c0a8c9a4d96a2a9c3dee1f04c39c54206846
 unit=swayfx-sunshine
 history="$HOME/.config/swayfx-sunshine/peers"
 devices="${history%/*}/devices.json"
+clients="${history%/*}/sunshine/sunshine_state.json"
 keyboards=(us us-altgr-intl us-intl es latam)
 labels=('EE. UU.' 'EE. UU. (AltGr)' 'EE. UU. (Int.)' 'Español (España)' 'Español (Latam)')
 state="${XDG_RUNTIME_DIR:-}/$unit.state"
@@ -143,8 +144,8 @@ edit_device() {
         case $quality in auto) i=0 ;; fluid) i=1 ;; saver) i=2 ;; *) die "Calidad no válida." ;; esac
         choice=$({ printf '%s\n' "󰆓  Guardar" "󰏫  Nombre · $name" "󰩟  IP · $ip" \
             "󰌌  $label" "󰓅  Calidad · ${titles[i]}"
-            if [[ -n $old ]]; then echo '󰆴  Eliminar dispositivo'; fi
-        } | pick 'Editar dispositivo') || return 0
+            if [[ -n $old ]]; then echo '󰆴  Eliminar perfil'; fi
+        } | pick 'Editar perfil') || return 0
         case $choice in
             0) save_device "$old" "$ip" "$name" "$keyboard" "$quality"
                [[ -n $old ]] || peer=$ip
@@ -155,7 +156,7 @@ edit_device() {
             3) keyboard=$(choose_keyboard "$keyboard") || return 0 ;;
             4) choice=$(printf '%s\n' "${titles[@]}" | pick 'Calidad · extender/duplicar' --select-index="$i") || return 0
                quality=${qualities[choice]} ;;
-            5) choice=$(printf 'Cancelar\nEliminar\n' | pick "¿Eliminar $old?") || return 0
+            5) choice=$(printf 'Cancelar\nEliminar perfil\n' | pick "¿Eliminar perfil $old?"$'\nNo revoca el acceso.') || return 0
                if [[ $choice == 1 ]]; then save_device "$old" '' '' '' ''; fi
                return 0 ;;
         esac
@@ -194,16 +195,20 @@ menu() {
     fi
     [[ ${1:-} != --stop ]] || return 0
     [[ -x $image ]] || die "Instala Sunshine con scripts/install/moonlight.sh."
+    choice=$(printf '%s\n' "$i_copy  Duplicar pantalla" "$i_extend  Extender escritorio" \
+        '󰏫  Editar perfiles' '󰌆  Dispositivos vinculados' | pick 'Compartir con Moonlight') || return 0
+    if [[ $choice == 3 ]]; then
+        manage_clients
+        return
+    fi
     data=$(load_devices) || die "Revisa devices.json."
     mapfile -t peers < <(jq -r 'keys_unsorted[]' <<< "$data")
     mapfile -t rows < <(jq -r 'to_entries[] | "󰍹  \(.value.name // .key) · \(.value.keyboard // "latam")" | gsub("[[:cntrl:]]";" ")' <<< "$data")
-    choice=$(printf '%s\n' "$i_copy  Duplicar pantalla" "$i_extend  Extender escritorio" '󰏫  Editar dispositivos' |
-        pick 'Compartir con Moonlight') || return 0
     case "$choice" in
         0) mode=mirror ;;
         1) mode=extend ;;
-        2) (( ${#rows[@]} )) || die "No hay dispositivos guardados."
-           choice=$(printf '%s\n' "${rows[@]}" | pick 'Editar dispositivo') || return 0
+        2) (( ${#rows[@]} )) || die "No hay perfiles guardados."
+           choice=$(printf '%s\n' "${rows[@]}" | pick 'Editar perfil') || return 0
            edit_device "${peers[choice]}"
            return 0 ;;
         *) return 0 ;;
@@ -279,6 +284,68 @@ panel_rate() {
     fi
 }
 
+manage_clients() {
+    local list choice uuid label
+    [[ -s $clients ]] || die "No hay dispositivos vinculados."
+    list=$(jq -ce '[.root.named_devices[]? | {uuid, label:
+        ((.uuid[:8]) + " · " + ((.name // "") | gsub("[[:cntrl:]]";" ")))}]' "$clients") ||
+        die "No se pudo leer la lista de Sunshine."
+    [[ $list != '[]' ]] || die "No hay dispositivos vinculados."
+    choice=$(jq -r '.[].label' <<< "$list" | pick 'Dispositivos vinculados') || return 0
+    uuid=$(jq -er --argjson i "$choice" '.[$i].uuid' <<< "$list") || die "Identificador no válido."
+    label=$(jq -r --argjson i "$choice" '.[$i].label' <<< "$list")
+    choice=$(printf 'Cancelar\nDesvincular\n' | pick "$label"$'\n¿Revocar este certificado y sus copias?\nSe conserva el perfil.') || return 0
+    [[ $choice == 1 ]] || return 0
+    unpair_client "$uuid"
+}
+
+# Compare the base64 body independently of PEM line wrapping.
+client_filter() {
+    jq -es --arg uuid "${3:-}" '
+        def identity: .cert | gsub("[[:space:]]";"");
+        def paired: [.root.named_devices[]? | select(.cert | type == "string" and length > 0)];
+        def duplicates: paired | map(identity) | length != (unique | length);
+        select(length == 1) | .[0] | select(.root.devices == null) |
+    '"$2" "$1"
+}
+
+unpair_client() (
+    local uuid=$1 tmp status
+    [[ $uuid =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || die "Identificador no válido."
+    exec 9<"${clients%/*}" || die "No se pudo abrir la carpeta de Sunshine."
+    flock -n 9 || die "Detén Sunshine antes de desvincular."
+    status=$(systemctl show "$unit.service" -p ActiveState --value) || die "No se pudo comprobar Sunshine."
+    [[ $status == inactive || $status == failed ]] || die "Detén Sunshine antes de desvincular."
+    tmp=$(mktemp "$clients.XXXXXX") || die "No se pudo preparar la desvinculación."
+    # Removing just one duplicate could inadvertently authorize the other.
+    client_filter "$clients" '
+        select(.root.named_devices | type == "array")
+        | [.root.named_devices[] | select(.uuid == $uuid)] as $matches
+        | select($matches | length == 1)
+        | ($matches[0] | identity | select(length > 0)) as $target
+        | del(.root.named_devices[] | select(identity == $target))' "$uuid" > "$tmp" &&
+        mv "$tmp" "$clients" || { rm -f "$tmp"; die "No se pudo desvincular. Revisa la lista de Sunshine."; }
+)
+
+# DEVIATION: v2026.914 rejects repeated pairings until upstream #5737.
+dedupe_clients() {
+    local file=$1 tmp
+    [[ -s $file ]] || return 0
+    client_filter "$file" 'duplicates' >/dev/null || {
+        [[ $? == 1 ]] && return 0
+        die "Revisa el formato de sunshine_state.json."
+    }
+    tmp=$(mktemp "$file.XXXXXX") || die "No se pudo preparar la reparación."
+    client_filter "$file" '
+        select(.root.named_devices | type == "array" and all(.cert | type == "string" and length > 0))
+        | .root.named_devices |= reduce .[] as $d ([];
+        (map(identity) | index($d | identity)) as $i |
+        if $i == null then . + [$d]
+        elif ([.[$i], $d] | all((has("enabled") | not) or .enabled == true or .enabled == "true"))
+        then . else .[$i].enabled = false end)' > "$tmp" &&
+        mv "$tmp" "$file" || { rm -f "$tmp"; die "No se pudo reparar sunshine_state.json."; }
+}
+
 cleanup() {
     panel_rate normal
     if [[ -n ${virtual:-} ]]; then
@@ -291,7 +358,7 @@ cleanup() {
 }
 
 session() {
-    local mode=$1 quality=${3:-auto} output before hz line remaining connected switch=no pid rc data keyboard
+    local mode=$1 quality=${3:-auto} output before hz line remaining connected switch=no pid rc data keyboard retried=no
     verify_host
     trap cleanup EXIT
     # The menu sends USR1 to toggle mirror/extend; trap it before anything else.
@@ -301,6 +368,8 @@ session() {
     export LIBVA_DRIVERS_PATH=/usr/lib/dri
     local dir="$XDG_CONFIG_HOME/sunshine"
     mkdir -p "$dir"
+    exec 9<"$dir"
+    flock -n 9 || die "Sunshine está ocupado."
     if [[ $quality == auto && $("$helpers/swayfx-refresh-rate" --profile) == ac ]]; then
         quality=fluid
     fi
@@ -313,6 +382,7 @@ session() {
         published=yes
     fi
     while true; do
+        dedupe_clients "$clients"
         before=$(swaymsg -rt get_outputs)
         output=$(jq -er '.[] | select(.focused and .active) | .name' <<<"$before")
         hz=48
@@ -356,6 +426,12 @@ session() {
                     connected=yes; remaining=28800
                     if [[ -n ${published:-} ]]; then publish "$mode" "$2" connected; fi ;;
                 *"CLIENT DISCONNECTED"*|*"Debug: Session ended"*) return 0 ;;
+                *"SSL Verification error :: Client certificate identity is not enabled"*)
+                    printf '%s\n' "$line" >&2
+                    if [[ $connected == no && $retried == no ]] && client_filter "$clients" 'duplicates' >/dev/null; then
+                        retried=yes
+                        switch=repair
+                    fi ;;
                 *"Warning:"*|*"Error:"*|*"Fatal:"*) printf '%s\n' "$line" >&2 ;;
             esac
             if [[ $connected == no ]]; then
@@ -370,12 +446,21 @@ session() {
         fi
         kill -TERM -- "-$pid" 2>/dev/null || true
         wait "$pid" || true
+        # AppImage's launcher can exit before the host finishes saving state.
+        for _ in {1..50}; do
+            kill -0 -- "-$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -0 -- "-$pid" 2>/dev/null; then die "Sunshine aún no se ha detenido."; fi
         exec 3<&-
         if [[ -n ${virtual:-} ]]; then
             swaymsg -q output "$virtual" unplug || die "Could not remove $virtual."
             virtual=''
         fi
-        if [[ $mode == mirror ]]; then mode=extend; else mode=mirror; fi
+        if [[ $switch == repair ]]; then
+            switch=no
+            notify-send Sunshine "Certificado repetido. Vuelve a abrir Desktop sin introducir otro PIN." || true
+        elif [[ $mode == mirror ]]; then mode=extend; else mode=mirror; fi
     done
 }
 

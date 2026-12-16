@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 work=$(mktemp -d)
-trap 'rm -f "$work"/{swayfx-sunshine,swaymsg,swayfx-refresh-rate,refresh,host,switch-host,runs,events,args,created,state,stop} "$work/.config/swayfx-sunshine/"{peers,devices.json} "$work/.config/swayfx-sunshine/sunshine/apps.json"
+trap 'rm -f "$work"/{swayfx-sunshine,swaymsg,swayfx-refresh-rate,refresh,host,switch-host,recover-host,runs,events,args,created,state,stop} "$work/.config/swayfx-sunshine/"{peers,devices.json} "$work/.config/swayfx-sunshine/sunshine/"{apps.json,sunshine_state.json}
       rmdir "$work/.config/swayfx-sunshine/sunshine" "$work/.config/swayfx-sunshine" "$work/.config" "$work"' EXIT
 export HOME=$work PATH="$work:$PATH" SWAYSOCK="$work/mock"
 ln -s "$PWD/scripts/.local/bin/swayfx-sunshine" "$work/swayfx-sunshine"
@@ -12,6 +12,7 @@ helpers=$work
 verify_host() { :; }
 state=$work/state
 refresh_bar() { :; }
+notify-send() { :; }
 printf '%s\n' '#!/bin/bash' 'echo "$* ${BATTERY_REFRESH_MHZ:-}" >> "$HOME/refresh"' 'echo "$POWER"' > "$work/swayfx-refresh-rate"
 cat > "$image" <<'EOF'
 #!/bin/bash
@@ -105,6 +106,50 @@ wait "$bg"
 [[ $(tail -1 "$work/events") == '-q output HEADLESS-4 unplug' && ! -e $state ]]
 echo "Sunshine mode switch without reconnect authorization passed"
 
+# Fixture: Sunshine pairing state inside the fake $HOME only, never the real one.
+clients=$work/.config/swayfx-sunshine/sunshine/sunshine_state.json
+uuid_a=0F6C3B9E-2D4A-4E8B-9C1D-7A5E3F2B1C40
+uuid_b=8B1E2C3D-4F5A-4B6C-8D7E-9F0A1B2C3D4E
+write_clients() {
+    jq -n --arg a "$uuid_a" --arg b "$uuid_b" '{root:{uniqueid:"HOST-ID",named_devices:[
+        {name:"Phone",cert:"CERT-A",uuid:$a},{name:"Office PC",cert:"CERT-B",uuid:$b}]}}' > "$clients"
+}
+only_state_files() { [[ $(ls -A "${clients%/*}") == $'apps.json\nsunshine_state.json' ]]; }
+
+# A re-pair duplicate that surfaces mid-session is repaired and the same mode restarts once.
+cat > "$work/recover-host" <<'EOF2'
+#!/bin/bash
+printf '%s\n' "$4" >> "$HOME/runs"
+f=$XDG_CONFIG_HOME/sunshine/sunshine_state.json
+if [[ $(wc -l < "$HOME/runs") == 1 ]]; then
+    jq '.root.named_devices += [.root.named_devices[0] | .uuid = "5D9A7C21-6E3B-4F80-A1B2-C3D4E5F60718"]' "$f" > "$f.new"
+    mv "$f.new" "$f"
+    echo "Warning: SSL Verification error :: Client certificate identity is not enabled"
+    exec sleep 10
+fi
+# A second rejection without duplicates must not trigger another restart.
+echo "Warning: SSL Verification error :: Client certificate identity is not enabled"
+echo "Info: CLIENT CONNECTED"
+echo "Debug: Session ended"
+EOF2
+chmod +x "$work/recover-host"
+write_clients
+rm -f "$work/runs" "$work/events" "$work/created"
+(image=$work/recover-host; session mirror 192.168.1.20) 2>/dev/null
+[[ $(paste -sd' ' "$work/runs") == 'output_name=Panel output_name=Panel' ]]
+jq -e --arg a "$uuid_a" --arg b "$uuid_b" '.root.named_devices | map(.uuid) == [$a, $b]' "$clients" >/dev/null
+only_state_files
+[[ ! -e $state ]]
+echo "Sunshine duplicate recovery during a session passed"
+
+# Cold starts must not replace an existing host identity or client pairing.
+auth=$(sha256sum < "$clients")
+for _ in 1 2; do
+    (session mirror 192.168.1.20)
+    [[ $(sha256sum < "$clients") == "$auth" ]]
+done
+echo "Sunshine pairing persistence across simulated starts passed"
+
 # Exercise systemd's actual address parser without starting a network listener.
 if systemctl --user show -p Version --value >/dev/null 2>&1; then
     (
@@ -159,7 +204,66 @@ menu --stop 7<<<$'3\n1'
 grep -q 'libvirtualhid_Keyboard xkb_layout us; input 4617:2:libvirtualhid_Keyboard xkb_variant altgr-intl$' "$work/events"
 jq -e '.["192.168.1.22"].keyboard == "us-altgr-intl"' "$devices" >/dev/null
 rm "$state"
+# Deleting a device profile never touches Moonlight authorization.
+write_clients
+auth=$(sha256sum < "$clients")
 menu 7<<<$'2\n1\n5\n0'
 menu 7<<<$'2\n1\n5\n1'
 jq -e 'keys == ["192.168.1.20"]' "$devices" >/dev/null
+[[ $(sha256sum < "$clients") == "$auth" ]]
 echo "Sunshine profile migration, editing, live keyboard and deletion passed"
+
+# Offline client management: main menu 3, clients in file order, confirm 1.
+systemctl() { [[ $1 == show ]] && echo "$unit_state"; }
+unit_state=inactive
+(
+    exec 8<"${clients%/*}"
+    flock -n 8
+    if unpair_client "$uuid_b" 2>/dev/null; then exit 1; fi
+)
+menu 7<<<$'3'
+menu 7<<<$'3\n1\n0'
+[[ $(sha256sum < "$clients") == "$auth" ]]
+unit_state=active
+if (menu 7<<<$'3\n1\n1') 2>/dev/null; then exit 1; fi
+if (unpair_client "$uuid_b") 2>/dev/null; then exit 1; fi
+[[ $(sha256sum < "$clients") == "$auth" ]]
+unit_state=inactive
+for unknown in 11111111-2222-4333-8444-555555555555 "$uuid_a\"; true" ''; do
+    if (unpair_client "$unknown") 2>/dev/null; then exit 1; fi
+done
+[[ $(sha256sum < "$clients") == "$auth" ]]
+menu 7<<<$'3\n1\n1'
+jq -e --arg a "$uuid_a" '.root == {uniqueid:"HOST-ID",named_devices:[{name:"Phone",cert:"CERT-A",uuid:$a}]}' "$clients" >/dev/null
+only_state_files
+# A repeated unpair or a restart's dedupe leaves the file untouched.
+auth=$(sha256sum < "$clients")
+if (unpair_client "$uuid_b") 2>/dev/null; then exit 1; fi
+dedupe_clients "$clients"
+[[ $(sha256sum < "$clients") == "$auth" ]]
+unit_state=failed
+unpair_client "$uuid_a"
+jq -e '.root.named_devices == []' "$clients" >/dev/null
+only_state_files
+echo "Sunshine offline client unpairing passed"
+
+# Duplicate certificates from re-pairing collapse to one record; disabled wins.
+jq -n --arg a "$uuid_a" --arg b "$uuid_b" '{root:{uniqueid:"HOST-ID",named_devices:[
+    {name:"Phone",cert:"CERT-A",uuid:$a,enabled:"true"},
+    {name:"Office PC",cert:"CERT-B",uuid:$b,enabled:"true"},
+    {name:"Phone",cert:"CERT-A",uuid:"5D9A7C21-6E3B-4F80-A1B2-C3D4E5F60718",enabled:"true"},
+    {name:"Office PC",cert:"CERT-\r\nB",uuid:"9E8D7C6B-5A49-4382-B1A0-F9E8D7C6B5A4",enabled:false}]}}' > "$clients"
+fixture=$(cat "$clients")
+unpair_client "$uuid_b"
+dedupe_clients "$clients"
+jq -e --arg a "$uuid_a" '.root.named_devices | map(.uuid) == [$a]' "$clients" >/dev/null
+jq '.root.devices = [{certs:["CERT-A"]}]' <<< "$fixture" > "$clients"
+if unpair_client "$uuid_a" 2>/dev/null; then exit 1; fi
+printf '%s\n' "$fixture" > "$clients"
+dedupe_clients "$clients"
+jq -e --arg a "$uuid_a" --arg b "$uuid_b" '.root == {uniqueid:"HOST-ID",named_devices:[
+    {name:"Phone",cert:"CERT-A",uuid:$a,enabled:"true"},
+    {name:"Office PC",cert:"CERT-B",uuid:$b,enabled:false}]}' "$clients" >/dev/null
+only_state_files
+before=$(stat -c %Y "$clients"); dedupe_clients "$clients"; [[ $(stat -c %Y "$clients") == "$before" ]]
+echo "Sunshine duplicate client repair passed"

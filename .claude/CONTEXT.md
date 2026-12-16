@@ -422,6 +422,9 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   service-only uinput group. Fuzzel selects the mode, a quality preset
   (48 Hz saver or 75 Hz fluid, 60 Hz fluid on the physical panel, default
   by supply) and an editable per-IP profile (name, keyboard and quality).
+  Profiles never grant or revoke access. When stopped, Fuzzel separately
+  lists Sunshine pairings and confirms revocation by UUID. Keep pairings
+  across boots; recover duplicate certificates offline, never during a stream.
   Only Sunshine's virtual keyboard follows the profile, including live changes.
   A signal-driven top bar cast icon shows waiting/connected state;
   clicking offers cancel (default), switch mirror/extend, edit keyboard or stop.

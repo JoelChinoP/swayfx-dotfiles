@@ -28,7 +28,10 @@ and choose **Duplicar pantalla** or **Extender escritorio**. Pick a saved
 device or **Nuevo dispositivo**. Enter the client's IPv4, choose a keyboard,
 edit the name and quality if needed, then select **Guardar**.
 Authorize the transient unit via polkit. The laptop address appears in a
-notification. Continue with step 2 below for pairing.
+notification. Continue with step 2 below **only for initial pairing**.
+After rebooting either machine, start Sunshine on demand if stopped, select
+the saved profile and open **Desktop** on the existing Moonlight PC. Do not
+delete the PC or enter a new PIN just because the host was offline.
 
 The cast icon next to Wi-Fi is amber while waiting and blue when connected.
 Click it or reopen Sunshine in Fuzzel for **Cancelar** (selected by default),
@@ -36,9 +39,22 @@ Click it or reopen Sunshine in Fuzzel for **Cancelar** (selected by default),
 in the other mode without a new password or IP; in Moonlight open **Desktop**
 again (pairing is kept). Automatic disconnect and timeout cleanup do not need confirmation.
 **Cambiar teclado** applies immediately to the Sunshine virtual keyboard only
-and saves the choice. When idle, **Editar dispositivos** lets you rename,
+and saves the choice. When idle, **Editar perfiles** lets you rename,
 change the IP, keyboard or quality, or delete a profile (not the pairing).
 Reserve the client IP in DHCP to avoid applying preferences to another PC.
+
+While stopped, **Dispositivos vinculados** reads Sunshine's actual pairings.
+Select the client by name and UUID prefix, then confirm **Desvincular** to
+revoke that certificate and any duplicate copies. The IP profile remains;
+it grants no access. Neither
+names nor IPs identify certificates. Do not run another Sunshine instance
+against the same state outside this launcher.
+
+The pinned release can duplicate a certificate on re-pairing (upstream
+#5737). The launcher merges duplicates before startup, preserving disabled
+status. If a duplicate causes certificate rejection while waiting, it stops
+the host, repairs the state offline and retries the same mode once. Wait for
+the cast icon, then reopen **Desktop**. No new PIN is needed for this retry.
 
 Profiles live in `~/.config/swayfx-sunshine/devices.json`, keyed by IPv4.
 Each entry has `name`, `keyboard` (`us-intl` with dead keys,

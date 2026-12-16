@@ -118,8 +118,9 @@ input type:touchpad {
 output * bg ~/.config/sway/wallpaper.png fill
 
 # Environment for dbus/systemd-activated apps.
-exec_always dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP
-exec_always systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP
+# DISPLAY lets X11-only apps (e.g. ONLYOFFICE) start when launched from Nautilus.
+exec_always dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP
+exec_always systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP
 exec_always systemctl --user start sway-session.target
 
 # Core autostart.

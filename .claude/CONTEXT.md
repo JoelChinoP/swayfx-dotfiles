@@ -380,6 +380,11 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   both profiles: keep VP9/H.264 available and avoid software AV1 playback.
 - **Editor**: `gnome-text-editor`.
 - **PDF**: `papers`.
+- **Office suite**: `onlyoffice-bin` (AUR), shown as `Office` in fuzzel and
+  default for OOXML, ODF, legacy MS Office, RTF and CSV files. It is X11-only
+  (XWayland): Sway exports `DISPLAY` to the D-Bus/systemd environment so
+  Nautilus can launch it. The desktop override passes `--system-title-bar` so
+  Sway's border wraps the window instead of ONLYOFFICE's shadowed custom frame.
 - **Images**: `loupe`.
 - **Calculator**: `gnome-calculator` (floating).
 - **Multimedia**: `mpv` with its built-in OSC and `hwdec=auto-safe`.

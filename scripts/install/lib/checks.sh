@@ -125,6 +125,7 @@ check_cmd "Inter font installed" bash -c "fc-match -f '%{family}\n' 'Inter' | gr
 check_cmd "Python i3ipc module installed" /usr/bin/python -c 'import i3ipc'
 check_cmd "Brave Origin installed" pacman -Q brave-origin-bin
 check_cmd "Mermaid CLI installed" command -v mmdc
+check_cmd "ONLYOFFICE is default for docx" bash -c '[ "$(xdg-mime query default application/vnd.openxmlformats-officedocument.wordprocessingml.document)" = onlyoffice-desktopeditors.desktop ]'
 check_cmd "Markdown viewer installed" command -v glow
 check_cmd "Brave uses the login keyring" grep -Fxq -- '--password-store=gnome-libsecret' "$HOME/.config/brave-origin-flags.conf"
 check_cmd "mpv accepts configuration" bash -c '

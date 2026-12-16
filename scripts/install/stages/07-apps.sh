@@ -2,7 +2,8 @@
 # Stage 07 - Applications.
 #
 # Installs daily GUI apps, terminal utilities, archive backends, Mermaid
-# CLI, Brave Origin release from AUR, and Mission Center from official repos.
+# CLI, Brave Origin release and ONLYOFFICE from AUR, and Mission Center from
+# official repos.
 #
 # Verified against: https://brave.com/origin/linux/ and current Arch/AUR package metadata
 # Reviewed: 2026-07-07
@@ -139,6 +140,29 @@ else
     log_warn "xdg-mime missing; default browser associations were not updated"
 fi
 
+paru_install onlyoffice-bin
+
+# The package's desktop file name matches the Stow override applied in stage 10.
+if command -v xdg-mime >/dev/null 2>&1; then
+    log_info "setting ONLYOFFICE as default office suite"
+    for mime in \
+        application/vnd.openxmlformats-officedocument.wordprocessingml.document \
+        application/vnd.openxmlformats-officedocument.spreadsheetml.sheet \
+        application/vnd.openxmlformats-officedocument.presentationml.presentation \
+        application/vnd.oasis.opendocument.text \
+        application/vnd.oasis.opendocument.spreadsheet \
+        application/vnd.oasis.opendocument.presentation \
+        application/msword \
+        application/vnd.ms-excel \
+        application/vnd.ms-powerpoint \
+        application/rtf \
+        text/csv; do
+        run xdg-mime default onlyoffice-desktopeditors.desktop "$mime"
+    done
+else
+    log_warn "xdg-mime missing; office associations were not updated"
+fi
+
 PREVIEW_BRAVE_PKGS=(
     brave-origin-beta-bin
     brave-origin-nightly-bin
@@ -166,7 +190,7 @@ fi
 
 errs=0
 
-for cmd in nautilus loupe papers gnome-text-editor gnome-calculator file-roller mpv btop htop 7z mmdc brave-origin missioncenter; do
+for cmd in nautilus loupe papers gnome-text-editor gnome-calculator file-roller mpv btop htop 7z mmdc brave-origin missioncenter onlyoffice-desktopeditors; do
     if command -v "$cmd" >/dev/null 2>&1; then
         log_ok "command present: $cmd"
     else

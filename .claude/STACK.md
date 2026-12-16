@@ -194,6 +194,7 @@ asusctl               # ASUS Fn keys, profile/EPP policy, 92% charge limit
 #### Stage 07 — apps
 ```
 brave-origin-bin
+onlyoffice-bin        # office suite, on demand only
 ```
 
 #### Stage 08 — theming
@@ -380,6 +381,14 @@ Justifications for non-obvious choices. Update only with CONTEXT first.
 - `mermaid-cli` provides `mmdc` for rendering Mermaid `.mmd` files to SVG.
 - It is installed in stage 07 with other on-demand applications and does
   not affect idle RAM because it has no daemon.
+
+### 3.15.1. Office suite: ONLYOFFICE
+
+- `onlyoffice-bin` opens OOXML files with better layout fidelity than
+  LibreOffice. It has no daemon, so idle RAM is unaffected.
+- Stage 07 makes it the default for office MIME types; the
+  `desktop-overrides` entry renames it to `Office` and uses the system title
+  bar so Sway draws the border.
 
 ### 3.16. Remote access: Tailscale
 

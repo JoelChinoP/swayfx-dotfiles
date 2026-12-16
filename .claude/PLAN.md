@@ -483,6 +483,15 @@ for mime in text/html x-scheme-handler/http x-scheme-handler/https x-scheme-hand
   xdg-mime default brave-origin.desktop "$mime"
 done
 paru -Rns --noconfirm brave-origin-beta-bin brave-origin-nightly-bin 2>/dev/null || true
+
+paru -S --needed --noconfirm onlyoffice-bin
+for mime in \
+  application/vnd.openxmlformats-officedocument.{wordprocessingml.document,spreadsheetml.sheet,presentationml.presentation} \
+  application/vnd.oasis.opendocument.{text,spreadsheet,presentation} \
+  application/msword application/vnd.ms-excel application/vnd.ms-powerpoint \
+  application/rtf text/csv; do
+  xdg-mime default onlyoffice-desktopeditors.desktop "$mime"
+done
 ```
 
 > `brave-origin-bin` is the release Brave Origin package used by Brave's
@@ -504,6 +513,7 @@ command -v btop      || exit 1
 command -v missioncenter || exit 1
 command -v 7z        || exit 1
 command -v mmdc      || exit 1
+command -v onlyoffice-desktopeditors || exit 1
 ```
 
 ---

@@ -2,7 +2,7 @@
 """SwayFX window placement, focus, layout, and border policy daemon."""
 
 # Verified against: https://github.com/altdesktop/i3ipc-python, sway-ipc(7)
-# Reviewed: 2026-12-14
+# Reviewed: 2026-12-21
 
 from __future__ import annotations
 
@@ -114,6 +114,15 @@ def has_tabbed_parent(con) -> bool:
         "tabbed",
         "stacked",
     )
+
+
+def in_tab_group(con) -> bool:
+    # A split wrapper can remain between the window and its tab after a close.
+    while con is not None and con.type != "workspace":
+        if has_tabbed_parent(con):
+            return True
+        con = getattr(con, "parent", None)
+    return False
 
 
 def has_mark(con, mark: str) -> bool:
@@ -421,7 +430,7 @@ def update_borders(conn, tree=None) -> None:
         elif not is_floating(con):
             set_border(
                 con,
-                "none" if tiled_count <= 1 or has_tabbed_parent(con) else "pixel",
+                "none" if tiled_count <= 1 or in_tab_group(con) else "pixel",
             )
         else:
             set_border(con, "pixel")
@@ -830,6 +839,19 @@ def self_test() -> None:
     update_borders(cycle_conn)
     assert len(palettes) == 3 and palettes[0] == palettes[2] != palettes[1]
     assert not focus_commands  # No resize border or keyboard focus changed.
+    tabs = Stub(type="con", layout="tabbed", parent=cycle_ws)
+    split = Stub(type="con", layout="splith", parent=tabs)
+    office = cycle_window(31, type="con", window=123, border="pixel", parent=split)
+    mail = cycle_window(26, type="con", app_id="mail", border="none", parent=tabs)
+    tabs.nodes = [mail, split]
+    split.nodes = [office]
+    cycle_ws.nodes = [tabs]
+    update_borders(cycle_conn)
+    assert focus_commands == [(31, "border none")]
+    focus_commands.clear()
+    assert not has_tabbed_parent(office)  # Autosplit still checks the direct parent.
+    tabs.layout = "splith"
+    assert not in_tab_group(office)
     sentinel = cycle_window(40, app_id="test", marks=[NO_PLACE_MARK])
     cycle_ws.nodes = [Stub(nodes=[active_tab, hidden_tab])]
     cycle_ws.floating_nodes = [sentinel, floating_x11]

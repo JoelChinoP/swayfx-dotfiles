@@ -135,7 +135,7 @@ The separate `swayidle` listener still locks before sleep and on explicit lock
 requests. Start a fresh Sway
 session after upgrading from the combined idle/lock configuration.
 
-## Remote OpenCode access
+## Remote access over Tailscale SSH
 
 Stage 06 installs Tailscale and keeps `tailscaled.service` enabled. It
 deliberately does **not** connect or authenticate the machine. A narrow
@@ -143,40 +143,18 @@ operator wrapper works around Tailscale issue #18294: it elevates only the
 manually requested first `tailscale up`, or repairs `operator=joel` if the
 profile was created with `login`.
 
-OpenCode itself is installed and secured by the separate `opencode-dotfiles`
-project. The wrapper reads the fixed loopback
-port from the deployed V2 `~/.config/opencode/service.json`. Before connecting,
-its health endpoint must return `2xx` without auth or `401` with Basic Auth:
+`tailscale up` connects and enables Tailscale SSH. The first invocation may
+print a browser login URL. `tailscale down` disables SSH and disconnects
+without stopping the daemon. Neither command requires OpenCode or changes Serve.
+
+OpenCode Remote is managed separately. Disconnecting Tailscale does **not**
+disable OpenCode Remote. On upgrades, inspect `tailscale serve status` once.
+If HTTPS root on port 443 still points to the old OpenCode backend, remove
+that route only:
 
 ```bash
-target="$(tailscale --opencode-url)" && \
-  curl --noproxy 127.0.0.1 -s -o /dev/null -w '%{http_code}\n' "$target/global/health"
+tailscale serve --bg --https=443 --set-path=/ off
 ```
-
-Then one command enables the complete remote surface:
-
-```bash
-tailscale up
-```
-
-The wrapper connects Tailscale, resets this node's Serve config, proxies
-tailnet-only HTTPS root to the configured localhost OpenCode port, and enables
-Tailscale SSH. The first invocation may print a browser login URL. It refuses
-to publish OpenCode unless the local server is healthy.
-
-Inspect the resulting root URL with `tailscale serve status`. Do not append
-`/app` or `/opencode`: OpenCode interprets the first path segment as a Base64
-directory identifier, and it also uses absolute `/assets` and `/api` URLs.
-
-One command removes the complete remote surface while leaving the daemon ready:
-
-```bash
-tailscale down
-```
-
-The wrapper resets Serve, disables Tailscale SSH, and disconnects the node.
-Do not configure unrelated Serve routes on this machine: this lifecycle owns
-the node's complete Serve configuration.
 
 The default Tailscale policy permits SSH to your own devices. If the tailnet
 uses a custom policy, it must grant both network access and Tailscale SSH to
@@ -190,21 +168,15 @@ On Android:
 
 1. Install the official [Tailscale app](https://tailscale.com/docs/install/android)
    and sign in to the same tailnet.
-2. For web access, open the HTTPS hostname printed by
-   `tailscale serve status`. If Basic Auth is configured, authenticate as
-   `opencode` with the configured password.
-3. For the lightest CLI access, install
+2. For the lightest CLI access, install
    [ConnectBot from F-Droid](https://f-droid.org/packages/org.connectbot/)
    and connect to `joel@asus` (or the machine name shown by Tailscale).
    If the client rejects Tailscale SSH's no-password authentication, use the
    username `joel+password` and enter any non-empty password; Tailscale still
    performs the real identity check.
-4. Use [Termux from F-Droid](https://f-droid.org/packages/com.termux/) instead
+3. Use [Termux from F-Droid](https://f-droid.org/packages/com.termux/) instead
    only if a full local Linux environment is useful. Install its SSH client
    with `pkg install openssh`, then run `ssh joel@asus`.
-5. Inside the SSH session, enter the desired project and run `opencode`.
-   V2 discovers the shared local service automatically. Check its status
-   with `opencode service status`.
 
 ## Documentation
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verified against: https://github.com/tailscale/tailscale/issues/18294
-# Verified against: https://opencode.ai/docs/troubleshooting
-# Reviewed: 2026-12-14
+# Verified against: https://tailscale.com/docs/features/tailscale-ssh
+# Reviewed: 2026-12-20
 
 set -euo pipefail
 
@@ -9,31 +9,10 @@ TAILSCALE=/usr/bin/tailscale
 OPERATOR=joel
 
 case "${1:-}" in
-up|--opencode-url)
+up)
     if (( $# != 1 )); then
-        printf 'Use `tailscale up` sin opciones para activar OpenCode y SSH.\n' >&2
+        printf 'Use `tailscale up` sin opciones para activar SSH.\n' >&2
         exit 2
-    fi
-
-    service="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/service.json"
-    if ! port="$(jq -ers '
-        select(length == 1) | .[0] | select(.hostname == "127.0.0.1")
-        | .port | numbers | select(. == floor and . >= 1 and . <= 65535)
-    ' "$service" 2>/dev/null)"; then
-        printf 'OpenCode necesita un puerto local válido en service.json.\n' >&2
-        exit 1
-    fi
-    opencode_url="http://127.0.0.1:$port"
-    if [[ "$1" == --opencode-url ]]; then
-        printf '%s\n' "$opencode_url"
-        exit 0
-    fi
-
-    auth_status="$(curl --noproxy '*' --silent --output /dev/null --write-out '%{http_code}' \
-        --max-time 5 "$opencode_url/global/health" || true)"
-    if [[ "$auth_status" != 401 && ! "$auth_status" =~ ^2[0-9][0-9]$ ]]; then
-        printf 'OpenCode debe estar activo antes de conectar Tailscale.\n' >&2
-        exit 1
     fi
 
     status="$("$TAILSCALE" status --json 2>/dev/null || true)"
@@ -63,14 +42,7 @@ up|--opencode-url)
         "$TAILSCALE" up
     fi
 
-    if ! "$TAILSCALE" serve reset \
-        || ! "$TAILSCALE" serve --bg --https=443 "$opencode_url"; then
-        "$TAILSCALE" set --ssh=false || true
-        "$TAILSCALE" down || true
-        exit 1
-    fi
     if ! "$TAILSCALE" set --ssh; then
-        "$TAILSCALE" serve reset || true
         "$TAILSCALE" down || true
         exit 1
     fi
@@ -106,7 +78,6 @@ down)
     fi
 
     rc=0
-    "$TAILSCALE" serve reset || rc=$?
     "$TAILSCALE" set --ssh=false || rc=$?
     "$TAILSCALE" down || exit $?
     exit "$rc"

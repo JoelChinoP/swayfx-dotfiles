@@ -393,12 +393,9 @@ asusctl profile set <current-source-profile>
 > stows a `tailscale` wrapper and stage 06 installs a `sudoers` rule restricted
 > to `tailscale up --operator=joel` and `tailscale set --operator=joel`.
 > Nothing is elevated until the user runs Tailscale. The second command repairs
-> profiles created manually via `login`. Plain `tailscale up` first requires
-> an HTTP `2xx` or `401` from the local OpenCode health endpoint, then connects, runs
-> `tailscale serve reset`, proxies the configured localhost port at HTTPS root,
-> and enables Tailscale SSH. Plain `tailscale down` resets Serve, disables SSH,
-> and disconnects. The wrapper exclusively owns this node's Serve config.
-> Serve must stay at URL root because OpenCode emits absolute `/assets` paths.
+> profiles created manually via `login`. Plain `tailscale up` connects and
+> enables Tailscale SSH. Plain `tailscale down` disables SSH and disconnects.
+> Neither command needs OpenCode or manages Serve.
 > Restrict custom Tailscale SSH policies to `joel`.
 > `asusctl` is required on this ASUS target. Its static `asusd.service` is
 > started, not enabled: package udev/D-Bus integration activates it later.

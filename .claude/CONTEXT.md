@@ -266,9 +266,8 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   before its first profile login, a wrapper and two exact `sudoers` commands
   bootstrap `tailscale up --operator=joel` or repair a profile created via
   `login` with `tailscale set --operator=joel`. A user-invoked plain `up`
-  reads the loopback port from OpenCode V2 `service.json`, verifies server health, connects, resets the
-  node's Serve config, serves the localhost backend at HTTPS root, and enables
-  Tailscale SSH. Plain `down` resets Serve, disables SSH, and disconnects.
+  connects and enables Tailscale SSH. Plain `down` disables SSH and disconnects.
+  OpenCode Remote is independent of this lifecycle.
   Other subcommands delegate to the official binary.
 - **Bluetooth**: start each Sway session with Bluetooth blocked, even on AC.
   Keep Blueman available for manual activation. Reloads preserve the current state.
@@ -418,7 +417,8 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
 - **Optional Moonlight host**: `swayfx-sunshine` runs the pinned Sunshine
   AppImage on demand, outside the installer. Mirror the focused output or
   extend to a temporary headless output. Use wlroots capture, VA-API, local
-  audio, keyboard and mouse, one LAN or Tailscale peer, and a dedicated
+  audio by default with per-app routing to Sunshine via PipeWire, keyboard
+  and mouse, one LAN or Tailscale peer, and a dedicated
   service-only uinput group. Fuzzel selects the mode, a quality preset
   (48 Hz saver or 75 Hz fluid, 60 Hz fluid on the physical panel, default
   by supply) and an editable per-IP profile (name, keyboard and quality).
@@ -600,13 +600,10 @@ swayfx-dotfile/
 - **Do not** auto-enable `ufw`. Install it disabled; user enables it
   after defining their own ruleset.
 - **Do not** connect Tailscale during installation, automate login/auth keys,
-  or run the remote OpenCode lifecycle on boot. The wrapper may orchestrate
-  Serve and SSH only after a user explicitly invokes plain `up` or `down`, and
+  or run the wrapper on boot. The wrapper may orchestrate SSH only after
+  a user explicitly invokes plain `up` or `down`, and
   may elevate only the exact operator bootstrap/repair commands.
-- **Do not** mount OpenCode below a path prefix. Basic Auth is optional; proxy
-  the backend at HTTPS root so OpenCode's absolute assets work.
-- **Do not** use this node's Tailscale Serve config for unrelated services.
-  The wrapper owns it exclusively and resets it during both `up` and `down`.
+- **Do not** depend on OpenCode or change Serve routes during `up` or `down`.
 - **Do not** copy configs with `cp` from the install scripts. Always
   `stow -R`.
 - **Do not** advance past a stage whose validation failed.
@@ -704,9 +701,8 @@ Grouped so a failure points to the responsible stage.
       wrapper are installed. Before login, `BackendState` may be `NeedsLogin`;
       after wrapper login, `tailscale debug prefs | jq -r .OperatorUser`
       prints `joel`.
-- [ ] While connected through the wrapper, Tailscale SSH is enabled and Serve
-      proxies HTTPS root to the configured localhost OpenCode port; after plain
-      `down`, Serve is absent, SSH is disabled, and `WantRunning` is false.
+- [ ] Tailscale SSH works without OpenCode; after plain `down`, SSH is
+      disabled and `WantRunning` is false.
 - [ ] `swaylock -f` locks with blur over the screenshot.
 - [ ] `wlogout` opens the power menu.
 - [ ] Pressing the physical power button opens the power menu instead of

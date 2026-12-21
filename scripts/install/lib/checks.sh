@@ -98,24 +98,7 @@ jq -e '\''(.OperatorUser? == null) or ((.OperatorUser | type) == "string")'\'' <
 operator="$(jq -r ".OperatorUser // empty" <<<"$prefs")"
 [[ -z "$operator" ]] && exit 0
 [[ "$operator" == "$USER" ]] || exit 1
-want_running="$(jq -r ".WantRunning" <<<"$prefs")"
-run_ssh="$(jq -r ".RunSSH" <<<"$prefs")"
-serve="$(/usr/bin/tailscale serve status --json 2>/dev/null)" || exit 1
-if [[ "$want_running" == true ]]; then
-    [[ "$run_ssh" == true ]] || exit 1
-    target="$("$HOME/.local/bin/tailscale" --opencode-url)" || exit 1
-    auth_status="$(curl --noproxy 127.0.0.1 -s -o /dev/null -w "%{http_code}" --max-time 5 "$target/global/health" || true)"
-    [[ "$auth_status" == 401 || "$auth_status" =~ ^2[0-9][0-9]$ ]] || exit 1
-    jq -e --arg target "$target" '\''
-        keys == ["TCP", "Web"] and
-        (.TCP | keys == ["443"]) and
-        .TCP["443"].HTTPS == true and
-        (.Web | length) == 1 and
-        all(.Web[]; (.Handlers | keys) == ["/"] and .Handlers["/"].Proxy == $target)
-    '\'' <<<"$serve" >/dev/null
-else
-    [[ "$run_ssh" == false ]] && jq -e ". == {} or . == null" <<<"$serve" >/dev/null
-fi
+jq -e "(.WantRunning | type) == \"boolean\" and .RunSSH == .WantRunning" <<<"$prefs" >/dev/null
 '
 check_cmd "zsh is login shell" bash -c 'getent passwd "$USER" | grep -q "/zsh$"'
 check_cmd "dark color scheme set" bash -c '[ "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)" = "'\''prefer-dark'\''" ]'

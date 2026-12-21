@@ -13,6 +13,14 @@ verify_host() { :; }
 state=$work/state
 refresh_bar() { :; }
 notify-send() { :; }
+pactl() {
+    case "$1" in
+        get-default-sink)
+            if [[ -n ${local_sink:-} ]]; then echo "${mock_sink:-headphones}"
+            else echo speakers; fi ;;
+        set-default-sink) echo "restore $2" >> "$work/events" ;;
+    esac
+}
 printf '%s\n' '#!/bin/bash' 'echo "$* ${BATTERY_REFRESH_MHZ:-}" >> "$HOME/refresh"' 'echo "$POWER"' > "$work/swayfx-refresh-rate"
 cat > "$image" <<'EOF'
 #!/bin/bash
@@ -24,6 +32,8 @@ if [[ -n $prep ]]; then
     SUNSHINE_CLIENT_WIDTH=2560 SUNSHINE_CLIENT_HEIGHT=1440 "${cmd[@]}"
 fi
 echo "Info: CLIENT CONNECTED"
+echo "Debug: Connecting to pulseaudio"
+echo "Info: Found default monitor by name: sink-sunshine-stereo.monitor"
 echo "Debug: Session ended"
 exit 42
 EOF
@@ -43,7 +53,9 @@ cat > "$work/swaymsg" <<'EOF'
 EOF
 chmod +x "$work/swaymsg"
 export POWER=ac
-(session mirror 192.168.1.20)
+(mock_sink=sink-sunshine-stereo; session mirror 192.168.1.20)
+grep -qx 'stream_audio=enabled' "$work/args"
+grep -qx 'restore speakers' "$work/events"
 jq -e '.["192.168.1.20"].keyboard == "latam"' "$devices" >/dev/null
 [[ ! -e $state ]]
 grep -qx 'output_name=Panel' "$work/args"
@@ -52,6 +64,7 @@ grep -qx 'LIBVA=/usr/lib/dri' "$work/args"
 grep -q '4617:2:libvirtualhid_Keyboard xkb_layout latam' "$work/events"
 export POWER=battery
 (session extend)
+[[ $(grep -c '^restore ' "$work/events") == 1 ]]
 grep -qx 'output_name=HEADLESS-4' "$work/args"
 grep -qx -- '-q -- output HEADLESS-4 mode --custom 2560x1440@48Hz' "$work/events"
 [[ $(tail -1 "$work/events") == '-q output HEADLESS-4 unplug' ]]

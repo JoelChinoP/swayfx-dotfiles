@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-work=$(mktemp -d)
-trap 'rm -f "$work/opencode/service.json"; rmdir "$work/opencode" "$work"' EXIT
-export XDG_CONFIG_HOME=$work
-mkdir "$work/opencode"
-service="$work/opencode/service.json"
-printf '%s\n' '{"hostname":"127.0.0.1","port":4198}' > "$service"
-[[ $(bash scripts/.local/bin/tailscale --opencode-url) == http://127.0.0.1:4198 ]]
-for invalid in '{"port":4198,"hostname":"0.0.0.0"}' '{"port":65536,"hostname":"127.0.0.1"}' '{}'; do
-    echo "$invalid" > "$service"
-    if bash scripts/.local/bin/tailscale --opencode-url 2>/dev/null; then exit 1; fi
-done
+mock_tailscale() {
+    case "$*" in
+        'status --json') echo '{"BackendState":"Running"}' ;;
+        'debug prefs') echo '{"OperatorUser":"joel"}' ;;
+        'set --ssh') echo "$*"; [[ ${FAIL_SSH:-0} == 0 ]] ;;
+        *) echo "$*" ;;
+    esac
+}
+export -f mock_tailscale
+wrapper=$(sed 's|^TAILSCALE=/usr/bin/tailscale$|TAILSCALE=mock_tailscale|' scripts/.local/bin/tailscale)
+[[ $wrapper == *TAILSCALE=mock_tailscale* && $wrapper != */usr/bin/tailscale* ]]
+[[ $(XDG_CONFIG_HOME=/nonexistent bash -c "$wrapper" tailscale up) == $'up\nset --ssh' ]]
+[[ $(XDG_CONFIG_HOME=/nonexistent bash -c "$wrapper" tailscale down) == $'set --ssh=false\ndown' ]]
+if output=$(FAIL_SSH=1 bash -c "$wrapper" tailscale up); then exit 1; fi
+[[ $output == $'up\nset --ssh\ndown' ]]
+echo "SSH-only Tailscale lifecycle passed"
 
 cliphist() { wc -c; }
 export -f cliphist
 stored=$(head -c 1048576 /dev/zero | tr '\0' x | bash scripts/.local/bin/swayfx-cliphist-store text)
 [[ $stored == 1048576 ]]
-echo "OpenCode loopback validation and 1 MiB clipboard passed"
+echo "1 MiB clipboard passed"
 
 # Exercise the host script with simulated time, network and privileged operations.
 dns_test() (

@@ -402,13 +402,9 @@ Justifications for non-obvious choices. Update only with CONTEXT first.
   permits only `/usr/bin/tailscale up --operator=joel` and
   `/usr/bin/tailscale set --operator=joel`. The resulting profile then stores
   Joel as its operator; later commands use the official binary directly.
-- Plain `up` and `down` are lifecycle commands: `up` refuses an unavailable
-  OpenCode backend, connects, resets Serve, proxies HTTPS root to the configured
-  localhost port, and enables Tailscale SSH; `down` resets Serve, disables SSH,
-  and disconnects. The wrapper exclusively owns this node's Serve config. Root
-  proxying is required because OpenCode emits absolute asset URLs.
+- Plain `up` connects and enables Tailscale SSH; `down` disables SSH and
+  disconnects. Neither command needs OpenCode or manages Serve.
 - Tailscale SSH provides CLI access without enabling the system OpenSSH daemon.
-  OpenCode Basic Auth remains available as optional defense in depth.
 
 ---
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verified against: https://github.com/SunshineStream/Sunshine/blob/v2026.914.233613/src/nvhttp.cpp
-# Reviewed: 2026-12-16
+# Verified against: https://github.com/LizardByte/Sunshine/blob/v2026.914.233613/src/platform/linux/audio.cpp
+# Reviewed: 2026-12-17
 set -euo pipefail
 IFS=$'\n\t'
 umask 077
@@ -358,6 +359,7 @@ cleanup() {
 }
 
 session() {
+    local local_sink monitor
     local mode=$1 quality=${3:-auto} output before hz line remaining connected switch=no pid rc data keyboard retried=no
     verify_host
     trap cleanup EXIT
@@ -410,18 +412,29 @@ session() {
             publish "$mode" "$2" waiting
         fi
         SECONDS=0 remaining=300 connected=no switch=no rc=0
+        local_sink=''
         # Own process group so a mode switch can stop AppRun and Sunshine together.
         # The unit still kills everything left when this supervisor exits.
         exec 3< <(setsid "$image" --appimage-extract-and-run \
             capture=wlr encoder=vaapi "output_name=$output" \
             keyboard=enabled mouse=enabled controller=disabled native_pen_touch=disabled \
-            stream_audio=disabled system_tray=disabled upnp=disabled address_family=ipv4 \
+            stream_audio=enabled system_tray=disabled upnp=disabled address_family=ipv4 \
             origin_web_ui_allowed=pc lan_encryption_mode=2 wan_encryption_mode=2 \
             log_path=/dev/null min_log_level=debug 2>&1)
         pid=$!
         while [[ $switch == no ]]; do
             IFS= read -r -t "$remaining" line <&3 || { rc=$?; break; }
             case "$line" in
+                *"Debug: Connecting to pulseaudio"*)
+                    local_sink=$(pactl get-default-sink) || local_sink='' ;;
+                *"Info: Found default monitor by name: sink-sunshine-"*)
+                    # DEVIATION: Keep Sunshine capturing its monitor, but route apps manually.
+                    monitor=${line##*by name: }
+                    if [[ -n $local_sink && $local_sink != sink-sunshine-* &&
+                          $(pactl get-default-sink) == "${monitor%.monitor}" ]]; then
+                        pactl set-default-sink "$local_sink" || printf 'Cannot restore %s\n' "$local_sink" >&2
+                    fi
+                    local_sink='' ;;
                 *"CLIENT CONNECTED"*)
                     connected=yes; remaining=28800
                     if [[ -n ${published:-} ]]; then publish "$mode" "$2" connected; fi ;;

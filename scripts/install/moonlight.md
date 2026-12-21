@@ -87,7 +87,13 @@ omitting the terminal argument uses the power profile.
    mode if available. Click the stream to focus it. Both keyboards and mice
    share one pointer and keyboard focus; they are not independent seats.
    In extended mode keyboard input goes to the focused window, even if it
-   is on the other screen. Local audio stays on the laptop.
+   is on the other screen.
+   For per-app audio, leave **Play audio on host** off in Moonlight.
+   Sunshine briefly switches the default to its virtual output; the launcher
+   restores the previous output once capture starts. In `pavucontrol` →
+   **Playback**, move only the playing apps you want to stream to the
+   Sunshine output matching the client's channel layout (usually stereo).
+   With host playback enabled, Moonlight receives the local mix instead.
 5. Stop the stream or press **Ctrl+C** in the host terminal. Start again
    with `extend` to get an additional workspace:
 

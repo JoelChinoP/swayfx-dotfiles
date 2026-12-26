@@ -361,6 +361,19 @@ remember_sink() {
     if [[ -n $current && $current != sink-sunshine-* ]]; then local_sink=$current; fi
 }
 
+pin_capture() {
+    local monitor=$1 id attempt
+    # WirePlumber can move the recorder along with the restored default.
+    for attempt in 1 2 3; do
+        sleep 0.15
+        id=$(pactl -f json list source-outputs | jq -er --arg sink "${monitor%.monitor}" '
+            .[] | select(.properties["application.name"] == "sunshine" and
+                         .properties["target.object"] == $sink) | .index') || continue
+        pactl move-source-output "$id" "$monitor" && return 0
+    done
+    return 1
+}
+
 restore_audio() {
     local current target id
     current=$(pactl get-default-sink) || return 0
@@ -484,7 +497,11 @@ session() {
                         # DEVIATION: Keep Sunshine capturing its monitor, but route apps manually.
                         audio_started=yes
                         restore_audio capture
-                        audio='Audio independiente · Asigna aplicaciones en pavucontrol'
+                        if pin_capture "${line##*by name: }"; then
+                            audio='Audio independiente · Asigna aplicaciones en pavucontrol'
+                        else
+                            audio='Revisa la captura de Sunshine en pavucontrol'
+                        fi
                     else
                         audio='Audio compartido con el equipo'
                     fi

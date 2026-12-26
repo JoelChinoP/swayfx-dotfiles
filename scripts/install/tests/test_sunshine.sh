@@ -24,6 +24,9 @@ pactl() {
             if [[ $3 == sinks ]]; then printf '58\tspeakers\n82\tsink-sunshine-stereo\n'
             elif [[ ${mock_sink:-} == sink-sunshine-stereo ]]; then printf '11\t58\n12\t82\n'; fi ;;
         move-sink-input) echo "move $2 $3" >> "$work/events" ;;
+        -f) echo '[{"index":89,"source":58,"properties":{"application.name":"sunshine","target.object":"sink-sunshine-stereo"}},
+                   {"index":90,"source":58,"properties":{"application.name":"other","target.object":"sink-sunshine-stereo"}}]' ;;
+        move-source-output) echo "capture $2 $3" >> "$work/events" ;;
     esac
 }
 cat > "$work/swayfx-refresh-rate" <<'EOF'
@@ -76,6 +79,7 @@ export POWER=ac
 (mock_sink=sink-sunshine-stereo; session mirror 192.168.1.20)
 grep -qx 'stream_audio=enabled' "$work/args"
 grep -qx 'restore speakers' "$work/events"
+[[ $(grep -E '^(restore|capture) ' "$work/events" | head -2) == $'restore speakers\ncapture 89 sink-sunshine-stereo.monitor' ]]
 grep -qx 'move 12 speakers' "$work/events"
 if grep -q '^move 11 ' "$work/events"; then exit 1; fi
 rm "$work/restored"

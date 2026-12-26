@@ -47,6 +47,7 @@ gaps vertical 1
 # A lone tiled/tabbed group stays flush with the workspace when maximized.
 smart_gaps on
 corner_radius 10
+animation_duration_ms 125
 # DEVIATION: native Sway cannot add real per-tab margins or inner corner
 # radii. Adjacent 2px title borders provide a 4px seam inside the tab strip.
 titlebar_border_thickness 2
@@ -135,7 +136,7 @@ exec gammastep
 # Reload may reset the active output mode without changing power source;
 # reconcile after Sway has finished applying its output configuration.
 exec_always sh -c 'sleep 1; exec "$HOME/.local/bin/swayfx-refresh-rate" --once'
-exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-refresh-rate --watch
+exec_always ~/.local/bin/swayfx-daemon-watch --replace ~/.local/bin/swayfx-refresh-rate --watch
 # Low-battery policy: 10% sleeps after a 2-minute countdown, 9-6% notify,
 # 5% raises an alarm and hibernates. The charger cancels pending actions.
 exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-battery-alert --watch

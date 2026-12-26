@@ -138,8 +138,9 @@ Catppuccin. The project uses a neutral very-dark palette:
 - Normal icons/text use JetBrainsMono Nerd Font Propo Bold in `#cdd6f4`;
   state warnings keep their semantic colors.
 - Active workspace: `--accent` rounded background with `#1e1e2e` text.
-- Occupied workspaces use normal text; empty workspaces and disabled
-  indicators use `#6c7086`. Pending notifications use the accent color.
+- Occupied workspaces use normal text; empty workspaces use `#9a9aa6`
+  for contrast. Disabled indicators keep `#6c7086`. Pending notifications
+  use the accent color. Volume feedback does not count as pending.
 - Separate connectivity, peripherals, system/power and session with thin
   dividers. Keep the speaker fixed in a 14 px slot with four SVG wave
   levels; show the muted icon at zero or when the output is muted.
@@ -149,6 +150,8 @@ Catppuccin. The project uses a neutral very-dark palette:
   Hide Vesktop in the tray. Both network buttons focus or open one NMGUi window.
   The bell dismisses visible notifications, or toggles Do Not Disturb when
   empty or muted. Right-click always toggles Do Not Disturb.
+  Use signals for immediate updates and fallback intervals of 15 seconds
+  for the bell and 30 seconds for the touchpad.
 
 ### 4.3. Bottom bar
 
@@ -212,7 +215,8 @@ Catppuccin. The project uses a neutral very-dark palette:
 
 Full package list lives in [STACK.md](STACK.md). Top-level choices:
 
-- **Compositor**: SwayFX (AUR).
+- **Compositor**: SwayFX (AUR), 125 ms window opening/closing animations.
+  GTK 3 and GTK 4 both use Inter 12.
 - **Session start**: TTY1 + `exec sway` in `~/.zprofile`. **No display
   manager** in the main path. Optional Stage 99 sets up `greetd` + ReGreet
   for users who want a graphical login later.
@@ -322,7 +326,9 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   mode can reset without a power-source transition.
   On the ASUS internal panel verified on 2026-05-16, Sway reports
   `1920x1080@60.001Hz` and `1920x1080@48.003Hz`; AC uses ~60 Hz, battery
-  uses ~48 Hz. Do not add forced modelines.
+  uses ~48 Hz. Sunshine mirror holds its chosen native rate across power
+  transitions and reloads. Extend leaves the panel on the power profile.
+  Do not add forced modelines.
 - **Do not use competing generic power policy daemons in the main path**: no
   `power-profiles-daemon`, no `tlp`, no `auto-cpufreq`, no `ryzenadj`.
   Stage 00 detects and removes them only after confirmation or `--yes`.

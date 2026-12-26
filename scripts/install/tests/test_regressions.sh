@@ -19,6 +19,51 @@ if output=$(FAIL_SSH=1 bash -c "$wrapper" tailscale up); then exit 1; fi
 echo "SSH-only Tailscale lifecycle passed"
 
 (
+    swaymsg() { echo "$inputs"; }
+    export -f swaymsg
+    pad() { inputs=$1 bash scripts/.local/bin/swayfx-waybar-touchpad | jq -r '.class + " " + (.tooltip | split("\n")[1] // "")'; }
+    mouse='{"type":"pointer","name":"USB Mouse","libinput":{"send_events":"enabled"}}'
+    virtual='{"type":"pointer","name":"Virtual pointer","libinput":{"send_events":"enabled"}}'
+    touchpad() { echo "{\"type\":\"touchpad\",\"libinput\":{\"send_events\":\"$1\"}}"; }
+    auto=$(touchpad disabled_on_external_mouse)
+    [[ $(pad '[]') == 'absent ' ]]
+    [[ $(pad 'broken') == 'error ' ]]
+    [[ $(pad "[$(touchpad enabled),$mouse]") == 'on Right-click: auto mode' ]]
+    [[ $(pad "[$(touchpad disabled)]") == 'off Right-click: auto mode' ]]
+    [[ $(pad "[$auto,$mouse]") == 'off Auto: mouse connected' ]]
+    [[ $(pad "[$auto,$virtual]") == 'on Auto: no mouse connected' ]]
+    echo "Touchpad indicator states passed"
+)
+
+(
+    # Mirror holds its rate whatever the supply; a dead owner must be ignored.
+    tmp=$(mktemp -d)
+    trap 'rm -f "$tmp/swayfx-mirror.sock"; rmdir "$tmp"' EXIT
+    export XDG_RUNTIME_DIR=$tmp SWAYSOCK=/mock/sock
+    swaymsg() {
+        if [[ $1 == -t ]]; then
+            echo '[{"name":"eDP-1","active":true,"current_mode":{"width":1920,"height":1080,"refresh":'"$now"'},"modes":[{"width":1920,"height":1080,"refresh":48003},{"width":1920,"height":1080,"refresh":60001}]}]'
+        else
+            local IFS=' '
+            echo "$*" >&3
+        fi
+    }
+    export -f swaymsg
+    # Same power rate on both supplies keeps the test independent of the charger.
+    rate() { now=$1 AC_REFRESH_MHZ=$2 BATTERY_REFRESH_MHZ=$2 bash scripts/.local/bin/swayfx-refresh-rate --once 3>&1 2>/dev/null; }
+    [[ $(rate 60001 48000) == 'output eDP-1 mode 1920x1080@48.003Hz' ]]
+    printf '%s\t60000\n' "$BASHPID" > "$tmp/swayfx-mirror.sock"
+    [[ -z $(rate 60001 48000) ]]
+    [[ $(rate 48003 48000) == 'output eDP-1 mode 1920x1080@60.001Hz' ]]
+    sleep 0 & dead=$!; wait "$dead"
+    printf '%s\t60000\n' "$dead" > "$tmp/swayfx-mirror.sock"
+    [[ $(rate 60001 48000) == 'output eDP-1 mode 1920x1080@48.003Hz' ]]
+    printf 'x\t99999\n' > "$tmp/swayfx-mirror.sock"
+    [[ $(rate 60001 48000) == 'output eDP-1 mode 1920x1080@48.003Hz' ]]
+    echo "Panel refresh ownership passed"
+)
+
+(
     # The image branch uses exec, so mock the binary, not a shell function.
     tmp=$(mktemp -d)
     trap 'rm -f "$tmp/cliphist"; rmdir "$tmp"' EXIT

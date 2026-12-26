@@ -165,7 +165,7 @@
   "custom/touchpad": {
     "exec": "bash ~/.local/bin/swayfx-waybar-touchpad",
     "return-type": "json",
-    "interval": 5,
+    "interval": 30,
     "signal": 4,
     "on-click": "bash ~/.local/bin/swayfx-touchpad-toggle",
     "on-click-right": "bash ~/.local/bin/swayfx-touchpad-toggle disabled_on_external_mouse"
@@ -181,9 +181,8 @@
   "custom/notifications": {
     "exec": "bash ~/.local/bin/swayfx-waybar-notifications",
     "return-type": "json",
-    // mako on-notify manda la señal 1 al instante; el interval solo
-    // cubre descartes (mako no tiene hook de dismiss).
-    "interval": 3,
+    // Signal 1 handles events; this is a fallback.
+    "interval": 15,
     "signal": 1,
     "exec-on-event": false,
     "on-click": "~/.local/bin/swayfx-waybar-notifications --click",

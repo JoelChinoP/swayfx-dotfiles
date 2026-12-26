@@ -3,7 +3,7 @@
 # Optional --replace atomically supersedes the current watcher and child.
 #
 # Verified against: flock(1), pgrep(1), swaymsg(1), bash(1) wait
-# Reviewed: 2026-12-14
+# Reviewed: 2026-12-25
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -42,7 +42,7 @@ if (( replace )); then
     # to this compositor socket so isolated/headless sessions remain untouched.
     exec 8>"${lock_file}.replace"
     flock 8
-    pgrep_args=(-u "$UID" --env "SWAYSOCK=$SWAYSOCK" -f "${name}$")
+    pgrep_args=(-u "$UID" --env "SWAYSOCK=$SWAYSOCK" -f "${name}( |$)")
     for pid in $(pgrep "${pgrep_args[@]}" || true); do
         [[ "$pid" == "$$" ]] && continue
         mapfile -d '' -t argv < "/proc/$pid/cmdline" 2>/dev/null || continue

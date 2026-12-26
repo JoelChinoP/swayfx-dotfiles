@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../../.."
 work=$(mktemp -d)
 trap 'rm -f "$work"/{swayfx-sunshine,swaymsg,swayfx-refresh-rate,refresh,host,switch-host,recover-host,runs,events,args,created,state,stop,disabled,restored} "$work/.config/swayfx-sunshine/"{peers,devices.json} "$work/.config/swayfx-sunshine/sunshine/"{apps.json,sunshine_state.json}
       rmdir "$work/.config/swayfx-sunshine/sunshine" "$work/.config/swayfx-sunshine" "$work/.config" "$work"' EXIT
-export HOME=$work PATH="$work:$PATH" SWAYSOCK="$work/mock"
+export HOME=$work PATH="$work:$PATH" SWAYSOCK="$work/mock" XDG_RUNTIME_DIR="$work"
 ln -s "$PWD/scripts/.local/bin/swayfx-sunshine" "$work/swayfx-sunshine"
 source scripts/.local/bin/swayfx-sunshine
 image=$work/host
@@ -26,7 +26,16 @@ pactl() {
         move-sink-input) echo "move $2 $3" >> "$work/events" ;;
     esac
 }
-printf '%s\n' '#!/bin/bash' 'echo "$* ${BATTERY_REFRESH_MHZ:-}" >> "$HOME/refresh"' 'echo "$POWER"' > "$work/swayfx-refresh-rate"
+cat > "$work/swayfx-refresh-rate" <<'EOF'
+#!/bin/bash
+rate=''
+if [[ -r $HOME/swayfx-mirror.mock ]]; then
+    read -r owner rate < "$HOME/swayfx-mirror.mock"
+    [[ $owner == "$PPID" ]] || exit 1
+fi
+echo "$* $rate" >> "$HOME/refresh"
+echo "$POWER"
+EOF
 cat > "$image" <<'EOF'
 #!/bin/bash
 set -e

@@ -1,37 +1,23 @@
 #!/usr/bin/env bash
 # Emite JSON para el módulo custom/touchpad de waybar.
 # Verified against: sway-input(5), sway-ipc(7)
-# Reviewed: 2026-12-15
+# Reviewed: 2026-12-25
 set -euo pipefail
 
-swaymsg -t get_inputs 2>/dev/null | python3 -c "
-import json, sys
-
-data = json.load(sys.stdin)
-
-has_mouse = any(
-    d.get('type') == 'pointer'
-    and bool(d.get('libinput'))
-    and not any(kw in d.get('name', '').lower()
-                for kw in ('trackpoint', 'virtual', 'pen', 'tablet', 'touch'))
-    for d in data
-)
-
-tp = next((d for d in data if d.get('type') == 'touchpad'), None)
-
-if tp is None:
-    out = {'text': '', 'tooltip': 'No touchpad detected', 'class': 'absent'}
-else:
-    se = tp.get('libinput', {}).get('send_events', 'enabled')
-    auto = se == 'disabled_on_external_mouse'
-    active = se == 'enabled' or (auto and not has_mouse)
-    lines = ['Touchpad on' if active else 'Touchpad off']
-    if auto:
-        lines.append('Auto: mouse connected' if has_mouse else 'Auto: no mouse connected')
-    else:
-        lines.append('Right-click: auto mode\\nDisables the touchpad when\\na mouse is connected.')
-    out = {'text': '󰍽' if active else '󰍾', 'tooltip': '\\n'.join(lines),
-           'class': 'on' if active else 'off'}
-
-print(json.dumps(out, ensure_ascii=False))
-" 2>/dev/null || printf '{"text":"󰍾","tooltip":"Touchpad status unavailable","class":"error"}\n'
+swaymsg -rt get_inputs 2>/dev/null | jq -ce '
+    (first(.[] | select(.type == "touchpad")) // null) as $tp
+    | if $tp == null then
+        {text:"", tooltip:"No touchpad detected", class:"absent"}
+      else
+        any(.[]; .type == "pointer" and (.libinput | length) > 0
+            and ((.name // "") | test("trackpoint|virtual|pen|tablet|touch"; "i") | not)) as $mouse
+        | ($tp.libinput.send_events // "enabled") as $mode
+        | ($mode == "disabled_on_external_mouse") as $auto
+        | ($mode == "enabled" or ($auto and ($mouse | not))) as $on
+        | (if $auto then
+             if $mouse then "Auto: mouse connected" else "Auto: no mouse connected" end
+           else "Right-click: auto mode\nDisables the touchpad when\na mouse is connected." end) as $hint
+        | if $on then {text:"󰍽", class:"on", tooltip:"Touchpad on\n" + $hint}
+          else {text:"󰍾", class:"off", tooltip:"Touchpad off\n" + $hint} end
+      end
+' 2>/dev/null || printf '{"text":"󰍾","tooltip":"Touchpad status unavailable","class":"error"}\n'

@@ -2,7 +2,7 @@
 # Switch native display refresh rates by power source inside Sway.
 #
 # Verified against: sway-output(5), swaymsg(1), Linux power_supply sysfs
-# Reviewed: 2026-12-14
+# Reviewed: 2026-12-25
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -39,8 +39,16 @@ current_profile() {
     fi
 }
 
-target_refresh_for_profile() {
-    case "$1" in
+panel_target() {
+    local request="${XDG_RUNTIME_DIR:?}/swayfx-mirror.${SWAYSOCK##*/}" owner rate
+    # Ignore stale requests after an unclean exit; never source runtime data.
+    if [[ -r $request ]] && read -r owner rate < "$request" &&
+       [[ $owner =~ ^[1-9][0-9]*$ && $rate =~ ^(48000|60000)$ ]] &&
+       kill -0 "$owner" 2>/dev/null; then
+        printf '%s\n' "$rate"
+        return
+    fi
+    case "$(current_profile)" in
         ac)      printf '%s\n' "$AC_REFRESH_MHZ" ;;
         battery) printf '%s\n' "$BATTERY_REFRESH_MHZ" ;;
         *)       return 1 ;;
@@ -99,7 +107,7 @@ matching_native_modes() {
 }
 
 apply_once() {
-    local profile target_mhz rows row output width height native_refresh current_refresh diff mode refresh_hz
+    local target_mhz rows row output width height native_refresh current_refresh diff mode refresh_hz
 
     command -v swaymsg >/dev/null 2>&1 || {
         printf 'swayfx-refresh-rate: swaymsg not found\n' >&2
@@ -110,13 +118,12 @@ apply_once() {
         return 1
     }
 
-    profile="$(current_profile)"
-    target_mhz="$(target_refresh_for_profile "$profile")"
+    target_mhz="$(panel_target)" || return 1
     rows="$(matching_native_modes "$target_mhz")" || return 1
 
     if [[ -z "$rows" ]]; then
-        printf 'swayfx-refresh-rate: no active output exposes a native mode near %sHz for %s\n' \
-            "$(( target_mhz / 1000 ))" "$profile" >&2
+        printf 'swayfx-refresh-rate: no active output exposes a native mode near %sHz\n' \
+            "$(( target_mhz / 1000 ))" >&2
         return 0
     fi
 
@@ -130,21 +137,20 @@ apply_once() {
 
         refresh_hz="$(format_refresh_hz "$native_refresh")"
         mode="${width}x${height}@${refresh_hz}"
+        [[ $(panel_target) == "$target_mhz" ]] || return 1
         swaymsg output "$output" mode "$mode" >/dev/null || return 1
-        printf 'swayfx-refresh-rate: %s -> %s (%s)\n' "$output" "$mode" "$profile" >&2
+        printf 'swayfx-refresh-rate: %s -> %s\n' "$output" "$mode" >&2
     done <<< "$rows"
 }
 
 watch_power_source() {
-    local last_profile profile sleeper=""
+    local last_target="" target sleeper=""
 
     trap 'if [[ -n "$sleeper" ]]; then kill "$sleeper" 2>/dev/null || true; fi; exit 0' TERM HUP
-    last_profile=""
-
     while true; do
-        profile="$(current_profile)"
-        if [[ "$profile" != "$last_profile" ]] && apply_once; then
-            last_profile="$profile"
+        target="$(panel_target)"
+        if [[ "$target" != "$last_target" ]] && apply_once; then
+            last_target="$target"
         fi
         sleep "$WATCH_INTERVAL" &
         sleeper=$!

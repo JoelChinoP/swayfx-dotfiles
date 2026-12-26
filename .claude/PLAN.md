@@ -919,6 +919,7 @@ gaps vertical        1
 # Keep a lone tiled/tabbed group flush to the workspace when maximized.
 smart_gaps           on
 corner_radius        10
+animation_duration_ms 125
 titlebar_border_thickness 2
 titlebar_padding      4 3
 title_align           center
@@ -967,7 +968,7 @@ exec_always ~/.local/bin/swayfx-daemon-watch --replace ~/.local/bin/swayfx-place
 # === Native refresh-rate policy ===
 # Uses only modes advertised by swaymsg -t get_outputs.
 exec_always sh -c 'sleep 1; exec "$HOME/.local/bin/swayfx-refresh-rate" --once'
-exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-refresh-rate --watch
+exec_always ~/.local/bin/swayfx-daemon-watch --replace ~/.local/bin/swayfx-refresh-rate --watch
 # Refresh is per compositor; battery policy has a single per-user lock.
 exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-battery-alert --watch
 
@@ -1063,7 +1064,7 @@ bottom-bar group surfaces:
 window#waybar { background: #000000; color: #cdd6f4; }
 
 #workspaces button             { color: #cdd6f4; border-radius: 14px; }
-#workspaces button.empty       { color: #6c7086; }
+#workspaces button.empty       { color: #9a9aa6; }
 #workspaces button.focused     { background: #89b4fa; color: #1e1e2e; }
 #workspaces button.urgent      { background: #f38ba8; color: #1e1e2e; }
 #battery.warning   { color: #f9e2af; }

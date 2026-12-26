@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verified against: waybar-custom(5), makoctl(1), https://github.com/emersion/mako/blob/v1.11.0/dbus/mako.c
-# Reviewed: 2026-12-15
+# Verified against: waybar-custom(5), makoctl(1), mako(5), dbus-monitor(1), https://github.com/emersion/mako/blob/v1.11.0/dbus/mako.c
+# Reviewed: 2026-12-25
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -13,6 +13,27 @@ notifications() {
     busctl --user --json=short call org.freedesktop.Notifications \
         /fr/emersion/Mako fr.emersion.Mako ListNotifications
 }
+
+refresh() {
+    pkill -RTMIN+1 -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -x waybar || true
+}
+
+# mako on-notify entry point. mako(5) has no close hook, so one watcher per
+# sway session turns NotificationClosed (dismissed, expired, activated) into
+# a waybar refresh. --profile prints message headers only, never content.
+if [[ "${1:-}" == --watch ]]; then
+    refresh
+    exec 9> "${XDG_RUNTIME_DIR:-/tmp}/swayfx-notifications-${SWAYSOCK##*/}.lock"
+    flock -n 9 || exit 0
+    dbus-monitor --session --profile \
+        "type='signal',interface='org.freedesktop.Notifications',member='NotificationClosed'" 9>&- |
+        while read -r line; do
+            [[ $line == *NotificationClosed ]] || continue
+            [[ -S $SWAYSOCK ]] || exit 0 # sway is gone; do not outlive it
+            refresh
+        done
+    exit 0
+fi
 
 if [[ "${1:-}" == --activate ]]; then
     id="${2:?missing notification ID}"
@@ -45,7 +66,9 @@ fi
 count=0
 if grep -qx 'do-not-disturb' <<< "$modes"; then
     state=dnd
-elif ! count="$(notifications | jq -er '.data[0] | arrays | length')"; then
+elif ! count="$(notifications | jq -er '
+    # The volume OSD is transient feedback, not an unread notification.
+    .data[0] | arrays | map(select(.["app-name"].data != "Volumen")) | length')"; then
     json "󰪑" "off" "Notifications unavailable"
     exit 0
 else
@@ -58,7 +81,7 @@ if [[ ${1:-} == --click || ${1:-} == --toggle-dnd ]]; then
     else
         makoctl mode -t do-not-disturb >/dev/null
     fi
-    pkill -RTMIN+1 -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -x waybar || true
+    refresh
     exit 0
 fi
 

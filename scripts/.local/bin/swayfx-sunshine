@@ -280,10 +280,14 @@ resize_virtual() {
 }
 
 panel_rate() {
+    local request="${XDG_RUNTIME_DIR:?}/swayfx-mirror.${SWAYSOCK##*/}"
     if [[ $1 != normal ]]; then
-        AC_REFRESH_MHZ=$1 BATTERY_REFRESH_MHZ=$1 "$helpers/swayfx-refresh-rate" --once
+        # The power watcher and reload reconciliation must honor the same preset.
         overridden=yes
+        printf '%s\t%s\n' "$BASHPID" "$1" > "$request"
+        "$helpers/swayfx-refresh-rate" --once
     elif [[ -n ${overridden:-} ]]; then
+        rm -f "$request"
         "$helpers/swayfx-refresh-rate" --once || true
         overridden=''
     fi

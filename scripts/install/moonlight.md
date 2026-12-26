@@ -133,7 +133,8 @@ The **Automática** quality setting follows the power supply at startup.
 For Extend, set Moonlight to the receiver's native resolution. When Desktop
 starts, Sunshine passes the requested dimensions to the virtual output, not
 the monitor's hardware information. Mirror keeps the physical resolution.
-The panel returns to its power profile on exit or switching to Extend.
+Mirror holds its selected panel rate across power changes and Sway reloads.
+The panel returns to its current power profile on exit or switching to Extend.
 Match Moonlight FPS to the selected Hz when possible. Let Moonlight choose
 bitrate for that resolution and FPS; the launcher imposes no fixed cap.
 Waybar shows the output mode at connection, not measured stream FPS.

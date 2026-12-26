@@ -182,7 +182,10 @@ window#waybar {
   /* aire horizontal alrededor del número */
 }
 
-#workspaces button.empty,
+#workspaces button.empty {
+  color: #9a9aa6;
+}
+
 #bluetooth.disabled,
 #bluetooth.off,
 #bluetooth.no-controller,

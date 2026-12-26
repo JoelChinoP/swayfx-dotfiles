@@ -156,11 +156,6 @@ def is_scratchpad_window(con) -> bool:
     return getattr(con, "scratchpad_state", "none") != "none"
 
 
-def set_terminal_opacity(con) -> None:
-    if getattr(con, "app_id", None) == TERMINAL_APP_ID:
-        con.command(f"opacity set {0.85 if is_floating(con) else 1.0}")
-
-
 def friendly_title(app_id: Optional[str], title: str) -> Optional[str]:
     if app_id and app_id.startswith("brave-origin"):
         label = "Brave Origin"
@@ -481,7 +476,6 @@ def on_window_floating(conn, event) -> None:
         # Only the event snapshot retains the opening mark, not native dialogs.
         if has_mark(event.container, "_swayfx_opening"):
             place_new(con, opening=True)
-        set_terminal_opacity(con)
         if not is_floating(con):
             # Window just joined the tiling area: no focus event fires after
             # `floating disable`, so pre-set its fibonacci split here.
@@ -569,7 +563,6 @@ def reconcile_maximize_marks(conn, tree=None) -> None:
         set_friendly_title(con)
         if getattr(con, "fullscreen_mode", 0):
             continue
-        set_terminal_opacity(con)
         marks = maximize_marks(con)
         restore_intents = restore_intent_marks(con)
         if is_floating(con):
@@ -615,9 +608,6 @@ def set_workspace_tabbed(conn) -> None:
     tiled = [con for con in visible_workspace_windows(ws) if not is_floating(con)]
     if not tiled:
         return
-    for con in tiled:
-        set_terminal_opacity(con)
-
     marked = []
     try:
         parent_ids = {
@@ -730,13 +720,6 @@ def self_test() -> None:
     )
     tabbed_parent = Stub(type="con", layout="tabbed", parent=workspace)
     tabbed_child = Stub(type="con", parent=tabbed_parent)
-    terminal = Stub(
-        app_id=TERMINAL_APP_ID,
-        floating="auto_off",
-        parent=tabbed_parent,
-        commands=[],
-        command=lambda command: terminal.commands.append(command),
-    )
     borderless = Stub(
         border="none",
         current_border_width=DEFAULT_FLOATING_BORDER,
@@ -796,8 +779,6 @@ def self_test() -> None:
     set_friendly_title(browser)
     set_friendly_title(browser)
     assert browser.commands == ['title_format "Brave Origin - A &amp; B"']
-    set_terminal_opacity(terminal)
-    assert terminal.commands == ["opacity set 1.0"]
     set_border(borderless, "none")
     assert borderless.commands == []
     autosplit(no_autosplit)

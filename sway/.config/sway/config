@@ -77,13 +77,12 @@ layer_effects "wlogout" {
 blur_passes 3
 blur_radius 5
 
-# Blur only on the terminal.
+# Apply opacity to the whole window so TUI backgrounds match the shell.
 blur disable
-for_window [app_id="com.mitchellh.ghostty"] blur enable, blur_passes 3, blur_radius 5
-# Reload re-applies the global `blur disable` to existing windows but
-# for_window criteria only run for new ones: re-apply terminal effects while
-# keeping tiled/tabbed SSD titles opaque.
-exec_always swaymsg '[app_id="com.mitchellh.ghostty" floating] blur enable, opacity set 0.85; [app_id="com.mitchellh.ghostty" tiling] blur enable, opacity set 1.0'
+for_window [app_id="^com\.mitchellh\.ghostty$"] blur enable, opacity set 0.85
+for_window [app_id="^org\.gnome\.(Nautilus|TextEditor)$"] blur enable, opacity set 0.92
+# Restore effects on existing windows after the global blur reset.
+exec_always swaymsg '[app_id="^com\.mitchellh\.ghostty$"] blur enable, opacity set 0.85; [app_id="^org\.gnome\.(Nautilus|TextEditor)$"] blur enable, opacity set 0.92'
 
 # Keep graphics/video apps color-accurate.
 for_window [app_id="^gimp.*$"] blur disable, opacity set 1.0

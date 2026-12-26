@@ -945,13 +945,12 @@ layer_effects "wlogout" {
 blur_passes 3
 blur_radius 5
 
-# Blur ONLY on the terminal
+# Keep blur and container opacity across layout changes.
 blur                 disable
-for_window [app_id="com.mitchellh.ghostty"]    blur enable
-for_window [app_id="com.mitchellh.ghostty"]    blur_passes 3
-for_window [app_id="com.mitchellh.ghostty"]    blur_radius 5
-# The placement daemon switches tiled/tabbed Ghostty to 1.0 so its native
-# title strip is opaque, then restores 0.85 when it returns to floating.
+blur_passes 3
+blur_radius 5
+for_window [app_id="^com\.mitchellh\.ghostty$"] blur enable, opacity set 0.85
+for_window [app_id="^org\.gnome\.(Nautilus|TextEditor)$"] blur enable, opacity set 0.92
 
 # Disable blur for graphics editors (color accuracy)
 for_window [app_id="^gimp.*$"]                 blur disable, opacity set 1.0

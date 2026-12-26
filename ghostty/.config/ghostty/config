@@ -1,7 +1,7 @@
 # Ghostty config.
 #
 # Verified against: https://ghostty.org/docs/config/reference
-# Reviewed: 2026-12-14
+# Reviewed: 2026-12-25
 
 font-family = "FiraCode Nerd Font Mono"
 font-size = 14

@@ -111,8 +111,8 @@ that.
   rules cover apps without their own product suffix; the resident placement
   daemon normalizes Brave, VS Code, and Text Editor without another process.
 - Sway's container alpha also multiplies SSD title border/background colors.
-  The terminal therefore uses opacity 1.0 while tiled/tabbed and restores
-  0.85 when floating; opaque `client.*` hex colors alone are insufficient.
+  We accept translucent titles at 0.85 for Ghostty (so OpenCode and the
+  shell share the same opacity) and 0.92 for Nautilus and GNOME Text Editor.
 - Sway marks are globally unique by name. Technical per-window state marks
   therefore include the container ID; singleton sentinel marks such as
   `_swayfx_no_place` remain fixed. Marks beginning with `_` are hidden from
@@ -246,7 +246,7 @@ for_window [app_id="com.obsproject.Studio"]      blur disable
   pure-black backgrounds.
 - **Adopt-but-invert**: vaelixd opacifies *everything* and keeps
   graphics apps opaque. We do the **opposite** (everything opaque except
-  the terminal). The graphics-app exceptions still apply because if the
+  Ghostty, Nautilus and GNOME Text Editor). The graphics-app exceptions still apply because if the
   user later globalizes opacity, the graphics rules already exist.
 - **Note**: vaelixd keeps `scratchpad_minimize disable` per upstream
   recommendation. We diverge — see CONTEXT §3 — and document the

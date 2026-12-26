@@ -174,12 +174,11 @@ Catppuccin. The project uses a neutral very-dark palette:
 
 ### 4.4. Blur, opacity, shadows, corners
 
-- **Blur**: only on the terminal, plus the `wlogout` layer-shell power
-  menu as a documented modal overlay deviation. Other apps stay opaque
-  and unblurred.
-- **Opacity**: floating terminal **0.85** (do not drop to 0.75 — text becomes
-  hard to read on light backgrounds behind it). Tiled/tabbed terminal `1.0`
-  because Sway applies container alpha to the SSD title background too.
+- **Blur**: Ghostty, Nautilus and GNOME Text Editor in all layouts, plus
+  the `wlogout` modal overlay. Other apps stay opaque and unblurred.
+- **Opacity**: Sway applies `0.85` to Ghostty and `0.92` to Nautilus and
+  GNOME Text Editor, including text and titles. Ghostty stays internally
+  opaque so terminal apps with explicit backgrounds get the same effect.
 - **Shadows**: disabled globally for GPU/battery savings.
 - **Corners**: `corner_radius 10`.
 - **Borders**: `default_border pixel 3`, `default_floating_border pixel 3`,
@@ -687,8 +686,8 @@ Grouped so a failure points to the responsible stage.
       stable creation order, including inactive tabs and floating windows.
       Neither shortcut restores hidden scratchpad windows or leaves the
       workspace; `$mod+Tab` still switches to the previous workspace.
-- [ ] Terminal blurred at 0.85 while floating and opaque while tiled/tabbed;
-      everything else remains opaque.
+- [ ] Blur survives maximize, restore and tabbing: Ghostty windows at
+      0.85, Nautilus and GNOME Text Editor at 0.92.
 
 ### 10.3. Hardware and services (stages 02 / 06 / 09)
 

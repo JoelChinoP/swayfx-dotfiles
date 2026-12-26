@@ -2,13 +2,18 @@
 # Low-battery policy for the Sway session.
 #
 #   10%      notification + double bell, then sleep after a 2-minute countdown
-#            (once per discharge; skipped while `awake` mode is active).
+#            (once per discharge). `awake` mode is stopped first and cannot
+#            prevent it.
 #   9% - 6%  notification on each real drop; the bell is skipped while locked.
-#            Starting a discharge in this range (login, unplugging) only warns.
-#   5%       alarm twice (start and halfway; unmuted, speakers raised to 70%
+#            Starting a discharge in this range (login, unplugging) only warns,
+#            unless `awake` is active: then it is stopped and 10% applies.
+#   5%       stop `awake`, alarm twice (start and halfway; unmuted, speakers raised to 70%
 #            while it plays), then hibernate after 30 s (power off without
 #            hibernation).
 #   Waking up at 5% or less: the same two alarms with 60 s to connect the charger.
+#
+# Stopping `awake` with the lid closed would let logind sleep at once, so a lid
+# inhibitor covers the countdown (at 5% that keeps hibernation first).
 #
 # Connecting the charger cancels any pending action: an online AC adapter is
 # checked every 0.5-1 s, before the battery status catches up. UPower is only a
@@ -16,13 +21,14 @@
 # 15 s into this script's 5% alarm because both acted at 5%.
 #
 # Verified against: Linux power_supply sysfs ABI, systemctl(1) sleep/hibernate,
-#   logind.conf(5) SleepOperation=, notify-send(1), pw-play(1), wpctl(1)
-# Reviewed: 2026-12-14
+#   logind.conf(5) SleepOperation=, systemd-inhibit(1), notify-send(1), pw-play(1), wpctl(1)
+# Reviewed: 2026-12-25
 
 set -euo pipefail
 IFS=$'\n\t'
 
 SOUND_DIR=/usr/share/sounds/freedesktop/stereo
+KEEP_AWAKE="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/swayfx-keep-awake"
 POWER_SUPPLY_DIR="${POWER_SUPPLY_DIR:-/sys/class/power_supply}"
 # A short bell, played twice: audible but discreet (the alarm is reserved for 5%).
 WARNING_SOUND="${WARNING_SOUND:-$SOUND_DIR/bell.oga}"
@@ -57,6 +63,7 @@ SAVED_SERIAL=""
 SAVED_MUTED=0
 CHILD_PID=""
 ALARM_PID=""
+LID_PID=""
 
 log() {
     if (( DRY_RUN )); then printf 'LOG %s\n' "$*"; return 0; fi
@@ -146,6 +153,29 @@ wait_child() {
 
 pause() {
     wait_child sleep "$1"
+}
+
+# Stop `awake`, holding the lid switch until release_lid() so that a closed lid
+# does not cut the countdown short.
+stop_awake() {
+    log "stopping awake mode at low battery"
+    if (( DRY_RUN )); then printf 'ACTION stop-awake\n'; return 0; fi
+    if [[ -z "$LID_PID" ]]; then
+        # Bounded, in case this script is killed without running cleanup().
+        systemd-inhibit --what=handle-lid-switch --who=swayfx-battery-alert \
+            --why="Cuenta atrás por batería baja" --mode=block \
+            sleep "$(( SLEEP_DELAY + WAKE_DELAY + 60 ))" >/dev/null 2>&1 &
+        LID_PID=$!
+        pause 0.2
+    fi
+    wait_child timeout 10 "$KEEP_AWAKE" --stop
+    if keep_awake_active; then log "awake mode is still active; continuing anyway"; fi
+}
+
+release_lid() {
+    [[ -n "$LID_PID" ]] || return 0
+    kill "$LID_PID" 2>/dev/null || true
+    LID_PID=""
 }
 
 play() {
@@ -266,6 +296,7 @@ cleanup() {
     if [[ -n "$CHILD_PID" ]]; then kill "$CHILD_PID" 2>/dev/null || true; fi
     stop_alarm
     restore_alarm_volume
+    release_lid
 }
 
 charger_connected() {
@@ -348,20 +379,17 @@ warn_level() {
 }
 
 sleep_stage() {
-    local capacity="$1" rc=0
+    local capacity="$1" note="" rc=0
 
     if keep_awake_active; then
-        log "battery at ${capacity}%: awake mode is active, not sleeping"
-        notify critical 0 "Batería al ${capacity}%" \
-            "Modo activo habilitado: al ${CRITICAL_LEVEL}% el equipo $(critical_verb)."
-        play_warning
-        return 0
+        stop_awake
+        note="Modo activo desactivado. "
     fi
 
     log "battery at ${capacity}%: sleeping in ${SLEEP_DELAY}s unless the charger is connected"
     play_warning
     countdown "$SLEEP_DELAY" quiet "Batería al ${capacity}%" \
-        "El equipo se suspenderá en {t}, conecta el cargador para cancelar." || rc=$?
+        "${note}El equipo se suspenderá en {t}, conecta el cargador para cancelar." || rc=$?
     case "$rc" in
         0)
             notify normal 4000 "Batería baja" "Suspendiendo el equipo…"
@@ -377,6 +405,7 @@ sleep_stage() {
 critical_stage() {
     local capacity="$1" woke="$2" delay="$CRITICAL_DELAY" verb rc=0
 
+    if keep_awake_active; then stop_awake; fi
     if (( woke )); then delay="$WAKE_DELAY"; fi
     verb="$(critical_verb)"
     log "battery critical at ${capacity}%: acting in ${delay}s unless the charger is connected"
@@ -423,10 +452,8 @@ watch() {
                 if (( DRY_RUN )); then printf 'ACTION poweroff\n'; else systemctl poweroff || true; fi
             fi
         elif (( capacity <= SLEEP_LEVEL )); then
-            if [[ -z "$last" ]]; then
-                # First reading of this discharge (login or charger unplugged).
-                warn_level "$capacity"
-            elif (( last > SLEEP_LEVEL && ! slept )); then
+            # A short AC cycle can start Awake between low battery samples.
+            if (( !slept && last > SLEEP_LEVEL )) || keep_awake_active; then
                 slept=1
                 sleep_stage "$capacity" || {
                     # Re-read AC and capacity immediately, without a polling delay.
@@ -434,7 +461,7 @@ watch() {
                     prev=$EPOCHSECONDS
                     continue
                 }
-            elif (( capacity < last )); then
+            elif [[ -z "$last" ]] || (( capacity < last )); then
                 warn_level "$capacity"
             fi
         fi
@@ -445,6 +472,8 @@ watch() {
             slept=0
             CRITICAL_AT=0
         fi
+        # A drop from the 10% countdown into 5% skips this and keeps the lid held.
+        release_lid
         last="$capacity"
         prev=$EPOCHSECONDS
         pause "$WATCH_INTERVAL"

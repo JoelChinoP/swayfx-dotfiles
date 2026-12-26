@@ -1,5 +1,5 @@
 // Verified against: waybar(5), waybar-tray(5), waybar-clock(5), waybar-battery(5), waybar-sway-workspaces(5)
-// Reviewed: 2026-12-15
+// Reviewed: 2026-12-25
 {
   "name": "top",
   "layer": "top",
@@ -154,7 +154,8 @@
     "return-type": "json",
     "interval": 60,
     "signal": 5,
-    "on-click": "~/.local/bin/swayfx-keep-awake --toggle"
+    "on-click": "~/.local/bin/swayfx-keep-awake --toggle",
+    "on-click-right": "~/.local/bin/swayfx-keep-awake --renew"
   },
   "custom/cpucap": {
     "exec": "bash ~/.local/bin/swayfx-cpu-cap",

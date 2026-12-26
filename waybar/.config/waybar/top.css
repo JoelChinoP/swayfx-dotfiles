@@ -1,7 +1,7 @@
 /* Top bar — estilo cinta (ribbon)
  * No usa _pill.css; el bar es opaco edge-to-edge.
  * Verified against: waybar(5)
- * Reviewed: 2026-12-15
+ * Reviewed: 2026-12-25
  */
 
 * {
@@ -104,6 +104,10 @@ window#waybar {
 
 #custom-awake.on {
   background-image: url("icons/awake-on.svg");
+}
+
+#custom-awake.warning {
+  background-image: url("icons/awake-warning.svg");
 }
 
 #pulseaudio,

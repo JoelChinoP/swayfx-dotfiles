@@ -241,8 +241,12 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   available, plain suspend otherwise.
 - **Temporary awake mode**: Off at session start. `awake` or clicking the
   gray cup pauses idle timers and inhibits lid-triggered suspension.
-  An amber steaming cup indicates the active state and
-  shows elapsed time on hover; click again or press Ctrl+C in the terminal to
+  AC is unlimited. Each battery session allows 4 hours total and at most
+  2 cumulative hours with the lid closed. Reopening never resets either
+  budget. AC cancels both; unplugging starts fresh. Warn 15 minutes before
+  expiry (red cup, explicit renewal). Show elapsed and remaining time on
+  hover. Expiry restores idle; also request sleep if still closed on battery.
+  An amber steaming cup indicates the active state; click again or press Ctrl+C to
   restore timers. While active, closing the lid powers
   off only active internal panels; opening it powers them back on. Sway switch
   bindings handle this without polling, including while manually locked and
@@ -285,7 +289,8 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   the original audio output after an alarm. While discharging,
   `swayfx-battery-alert` (Sway session) shows a critical notification with a
   discreet double bell (`bell.oga`) when the capacity drops to 10%, then sleeps after a 2-minute
-  countdown unless the charger is connected or `awake` mode is active. Each
+  countdown unless the charger is connected. Awake must stop at 10% and
+  cannot override the countdown or critical action. Each
   further drop through 6% notifies again (the sound is skipped while locked).
   At 5% the alarm plays twice (at the start and halfway) and the system
   hibernates after a 30 s countdown; waking up at 5% or less gives 60 s with
@@ -686,7 +691,10 @@ Grouped so a failure points to the responsible stage.
       `systemctl hibernate` restores the session after power-on.
 - [ ] `/etc/systemd/logind.conf.d/20-swayfx-lid-sleep.conf` sets
       `HandleLidSwitch=sleep`.
-- [ ] While discharging, 10% shows a 2-minute countdown before sleep, each
+- [ ] Awake resets on AC, warns at 15 minutes remaining, renews on right-click
+      with the lid open, and expires after 4 hours on battery or 2 hours
+      cumulatively closed. Closed-lid expiry also requests sleep.
+- [ ] While discharging, 10% stops Awake and shows a 2-minute countdown before sleep, each
       drop through 6% notifies, and 5% raises an alarm before hibernating;
       connecting the charger cancels the pending action.
 - [ ] `swaymsg -t get_outputs` shows the internal panel at ~60 Hz on AC

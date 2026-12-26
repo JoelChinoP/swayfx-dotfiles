@@ -1,17 +1,89 @@
 #!/usr/bin/env bash
-# Temporarily disable idle actions; a closed lid powers off only the panel.
+# Pause idle actions with separate total and lid-closed battery budgets.
 #
 # Verified against: systemd-inhibit(1), swayidle(1), sway(5), sway-output(5)
-# Reviewed: 2026-12-15
+# Reviewed: 2026-12-25
 
 set -euo pipefail
 IFS=$'\n\t'
 
-RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 LOCK="$RUNTIME_DIR/swayfx-keep-awake.lock"
+POWER_SUPPLY_DIR="${POWER_SUPPLY_DIR:-/sys/class/power_supply}"
+TOTAL_LIMIT=14400
+CLOSED_LIMIT=7200
+WARNING=900
+
+read_power() {
+    local supply value
+    ac=0
+    capacity=101
+    for supply in "$POWER_SUPPLY_DIR"/*; do
+        [[ -r "$supply/type" ]] || continue
+        [[ -r "$supply/scope" && "$(<"$supply/scope")" == Device ]] && continue
+        if [[ "$(<"$supply/type")" == Battery ]]; then
+            [[ -r "$supply/capacity" ]] || continue
+            value="$(<"$supply/capacity")"
+            if [[ $value =~ ^[0-9]+$ ]] && (( value < capacity )); then capacity=$value; fi
+        elif [[ -r "$supply/online" && "$(<"$supply/online")" == 1 ]]; then
+            ac=1
+        fi
+    done
+}
+
+lid_closed() {
+    [[ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager LidClosed)" == 'b true' ]]
+}
+
+preparing_sleep() {
+    [[ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager PreparingForSleep)" == 'b true' ]]
+}
+
+clock() {
+    # Boot time is immune to wall-clock changes.
+    IFS=. read -r now _ < /proc/uptime
+}
+
+duration() {
+    local mins=$(( ($1 + 59) / 60 ))
+    printf '%dh %02dmin' "$((mins / 60))" "$((mins % 60))"
+}
+
+show_status() {
+    local owner seconds pid class deadline closed_left remaining detail
+    if ! owner="$(awake_owner)" || ! seconds="$(ps -o etimes= -p "$owner")"; then
+        printf '%s\n' '{"text":"\u200b","class":"off","tooltip":"Awake off\nNormal idle timers apply."}'
+        return
+    fi
+    detail='No automatic lock or sleep.'
+    if read -r pid class deadline closed_left < "$LOCK" && [[ $pid == "$owner" ]]; then
+        if [[ $class == ac ]]; then
+            class=on
+            detail='On AC · No time limit'
+        else
+            clock
+            remaining=$((deadline > now ? deadline - now : 0))
+            if (( closed_left > remaining )); then closed_left=$remaining; fi
+            detail="$(duration "$remaining") left · $(duration "$closed_left") with lid closed"
+        fi
+    else
+        class=on
+    fi
+    printf '{"text":"\\u200b","class":"%s","tooltip":"Awake on · %dh %02dmin\\n%s"}\n' \
+        "$class" "$((seconds / 3600))" "$((seconds / 60 % 60))" "$detail"
+}
 
 refresh_bar() {
     pkill -RTMIN+5 -u "$UID" --env "SWAYSOCK=$SWAYSOCK" -x waybar || true
+}
+
+dismiss_warning() {
+    if [[ ${warning_id:-} =~ ^[0-9]+$ ]]; then
+        makoctl dismiss -n "$warning_id" 2>/dev/null || true
+        warning_id=""
+    fi
 }
 
 awake_owner() {
@@ -45,13 +117,10 @@ case "${1:-}" in
         exec "$0" --start ;;
     --start)
         exec setsid -f "$0" </dev/null >/dev/null 2>&1 ;;
-    --status)
-        if ! owner="$(awake_owner)" || ! seconds="$(ps -o etimes= -p "$owner")"; then
-            printf '%s\n' '{"text":"\u200b","class":"off","tooltip":"Awake off\nNormal idle timers apply."}'
-            exit
-        fi
-        printf '{"text":"\\u200b","class":"on","tooltip":"Awake on · %dh %02dmin\\nNo automatic lock or sleep.\\nClosing the lid only turns off\\nthe built-in display."}\n' \
-            "$((seconds / 3600))" "$((seconds / 60 % 60))"
+    --status) show_status; exit ;;
+    --renew)
+        owner="$(awake_owner)" || exit 0
+        swaymsg -q -t send_tick "awake-renew-$owner"
         exit ;;
     --stop)
         owner="$(awake_owner)" || exit 0
@@ -63,21 +132,29 @@ case "${1:-}" in
         refresh_bar
         exit ;;
     --lid-closed)
-        exec 8>"$LOCK"
+        exec 8>>"$LOCK"
         flock -n 8 && exit 0
+        if [[ -s $LOCK ]]; then swaymsg -q -t send_tick awake-closed || true; fi
         power_internal_panels off
         exit ;;
     --lid-open)
         # Also recover if awake ended while the lid was still closed.
+        if [[ -s $LOCK ]]; then swaymsg -q -t send_tick awake-open || true; fi
         power_internal_panels on
         exit ;;
     "") ;;
-    *) printf 'usage: swayfx-keep-awake [--toggle|--start|--stop|--status|--lid-closed|--lid-open]\n' >&2; exit 2 ;;
+    *) printf 'usage: swayfx-keep-awake [--toggle|--start|--stop|--status|--renew|--lid-closed|--lid-open]\n' >&2; exit 2 ;;
 esac
 
-exec 9>"$LOCK"
+exec 9>>"$LOCK"
 if ! flock -n 9; then
     printf 'El modo sin bloqueo ya esta activo en otra terminal.\n' >&2
+    exit 1
+fi
+
+read_power
+if (( !ac && capacity <= 10 )); then
+    notify-send 'Awake' 'Conecta el cargador para activar Awake con batería baja.' || true
     exit 1
 fi
 
@@ -107,8 +184,9 @@ fi
 restore_idle() {
     STATUS=$?
     trap - EXIT HUP INT TERM
+    dismiss_warning
 
-    if [[ -S "$SWAYSOCK" ]] && ! power_internal_panels on; then
+    if [[ -S "$SWAYSOCK" ]] && ! lid_closed && ! power_internal_panels on; then
         printf '\nNo se pudo encender el panel interno.\n' >&2
         STATUS=1
     fi
@@ -135,8 +213,17 @@ restore_idle() {
         printf '\nModo temporal finalizado.\n'
     fi
 
+    : > "$LOCK"
     exec 9>&-
     refresh_bar
+    if [[ ${expired:-0} == 1 && -S $SWAYSOCK ]] && lid_closed; then
+        read_power
+        # Releasing the lid inhibitor can itself start a logind sleep operation.
+        if (( !ac && capacity > 10 )) && ! awake_owner >/dev/null && ! preparing_sleep; then
+            systemctl --check-inhibitors=yes sleep || preparing_sleep ||
+                notify-send -u critical 'Awake' 'No se pudo suspender el equipo.' || true
+        fi
+    fi
     exit "$STATUS"
 }
 
@@ -145,12 +232,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-systemd-inhibit \
+exec 7< <(exec systemd-inhibit \
     --what=handle-lid-switch \
     --who=swayfx-keep-awake \
     --why="Trabajo temporal con la tapa cerrada" \
     --mode=block \
-    swaymsg -m -t subscribe '["shutdown"]' 9>&- >/dev/null &
+    swaymsg -m -r -t subscribe '["shutdown","tick"]' 9>&-)
 INHIBITOR_PID=$!
 sleep 0.1
 if ! kill -0 "$INHIBITOR_PID" 2>/dev/null; then
@@ -162,17 +249,84 @@ if (( ${#SWAYIDLE_PIDS[@]} == 1 )); then
     kill "${SWAYIDLE_PIDS[0]}"
 fi
 
-if [[ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager LidClosed)" == 'b true' ]]; then
+closed=0
+if lid_closed; then
+    closed=1
     power_internal_panels off
 fi
 
 printf '%s\n' \
     'Modo sin bloqueo ACTIVO.' \
     '- Sin bloqueo, apagado de pantalla ni suspension por inactividad.' \
-    '- Cerrar la tapa apaga solo el panel interno; el equipo sigue trabajando.' \
+    '- En batería: 4 h en total, máximo 2 h acumuladas con la tapa cerrada.' \
+    '- Al 10 % se recupera la protección de batería. Con cargador no hay límite.' \
     '- Abrir la tapa enciende el panel; las pantallas externas siguen disponibles.' \
     '- El bloqueo manual de Waybar sigue disponible y no apagara la pantalla.' \
     '- Pulsa Ctrl+C para volver al modo normal.'
 
-refresh_bar
-wait "$INHIBITOR_PID"
+# Lid bindings send ticks immediately. A timed read checks AC without spawning
+# a polling process and returns EOF when Sway exits or --stop ends the inhibitor.
+clock
+previous=$now
+total=0
+shut=0
+event=""
+last_state=""
+while true; do
+    clock
+    read_power
+    # The first sample after unplugging can follow hours asleep on AC.
+    if (( ac )) || [[ $last_state == ac:* ]]; then
+        total=0
+        shut=0
+    else
+        total=$((total + now - previous))
+        shut=$((shut + closed * (now - previous)))
+    fi
+    previous=$now
+    case "$event" in
+        *'"awake-closed"'*) closed=1 ;;
+        *'"awake-open"'*) closed=0 ;;
+        *"\"awake-renew-$$\""*)
+            if (( !ac && closed )); then
+                notify-send 'Awake' 'Abre la tapa para renovar.' || true
+            elif (( !ac && capacity > 10 )); then
+                total=0
+                shut=0
+                notify-send 'Awake' 'Tiempo renovado.' || true
+            fi ;;
+        *'"change"'*) exit 0 ;;
+    esac
+
+    remaining=$((TOTAL_LIMIT - total))
+    left=$((CLOSED_LIMIT - shut))
+    if (( closed && left < remaining )); then remaining=$left; fi
+    class=on
+    if (( ac )); then
+        class=ac
+    elif (( remaining <= 0 || left <= 0 )); then
+        expired=1
+        notify-send 'Awake' 'Tiempo agotado. Modo normal restaurado.' || true
+        break
+    elif (( remaining <= WARNING )); then
+        class=warning
+        if [[ $last_state != warning:"$closed":* ]]; then
+            dismiss_warning
+            hint='Clic derecho en la taza para renovar.'
+            if (( closed )); then hint='Abre la tapa para renovar.'; fi
+            warning_id="$(notify-send -p -u critical -t "$((remaining * 1000))" 'Awake' \
+                "Quedan $(((remaining + 59) / 60)) min. $hint")" || true
+        fi
+    fi
+    state="$class:$closed:$((remaining / 60)):$((left / 60))"
+    if [[ $state != "$last_state" ]]; then
+        if [[ $class != warning ]]; then dismiss_warning; fi
+        printf '%s\t%s\t%s\t%s\n' "$$" "$class" "$((ac ? 0 : now + remaining))" "$left" > "$LOCK"
+        refresh_bar
+        last_state=$state
+    fi
+    timeout=5
+    if (( remaining < timeout )); then timeout=$remaining; fi
+    event=""
+    IFS= read -r -t "$timeout" -u 7 event || { (( $? > 128 )) || break; }
+done

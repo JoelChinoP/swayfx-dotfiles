@@ -129,8 +129,17 @@ Awake starts off in each new session. Run `awake` in a terminal or click the
 gray cup to pause idle locking, screen blanking, and suspension. Hover
 the amber steaming cup for elapsed time. Click it to stop; Ctrl+C also works in the
 launching terminal.
-Closing the lid powers off only the internal panel while applications keep
-running; opening it restores the panel. External monitors remain available.
+Closing the lid powers off only the internal panel while Awake is active.
+External monitors remain available. AC power is unlimited. On battery,
+Awake lasts up to four hours total, including at most two cumulative hours
+with the lid closed. Opening the lid pauses only the closed-lid budget.
+Connecting AC clears both timers; unplugging starts a new battery session.
+The tooltip shows time left. The cup turns red and a notification appears
+15 minutes before expiry. Right-click the cup with the lid open to renew
+both budgets. Expiry restores normal idle timers and requests sleep if the
+lid is still closed on battery. At 10%, the normal two-minute sleep countdown
+overrides Awake. The critical 5% hibernation policy still takes priority.
+Save work and turn Awake off before packing a running laptop in a bag.
 The separate `swayidle` listener still locks before sleep and on explicit lock
 requests. Start a fresh Sway
 session after upgrading from the combined idle/lock configuration.

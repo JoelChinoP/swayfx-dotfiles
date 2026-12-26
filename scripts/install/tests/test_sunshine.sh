@@ -169,6 +169,7 @@ if systemctl --user show -p Version --value >/dev/null 2>&1; then
         ip() { echo '[{"dst":"192.168.1.20","dev":"wifi","prefsrc":"192.168.1.10"}]'; }
         sudo() {
             local arg
+            [[ $* == *--slice=user.slice* ]] || return 1
             for arg in "$@"; do
                 if [[ $arg == IPAddressAllow=* ]]; then
                     systemd-run --user --wait --collect -p IPAddressDeny=any -p "$arg" /usr/bin/true

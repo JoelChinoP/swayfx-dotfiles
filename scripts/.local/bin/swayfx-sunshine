@@ -246,7 +246,8 @@ launch() {
     if [[ ${gui:-} == yes ]]; then
         runner=(pkexec /usr/bin/systemd-run --service-type=exec)
     fi
-    "${runner[@]}" --unit="$unit" --uid="$UID" --collect \
+    # user.slice: suspend freezes it, so Sunshine never outruns a frozen Sway.
+    "${runner[@]}" --unit="$unit" --slice=user.slice --uid="$UID" --collect \
         -p SupplementaryGroups=sunshine-input -p NoNewPrivileges=yes -p PrivateTmp=yes \
         -p 'InaccessiblePaths=-/dev/input -/dev/uhid' \
         -p IPAddressDeny=any -p "IPAddressAllow=127.0.0.0/8 $peer/32" \

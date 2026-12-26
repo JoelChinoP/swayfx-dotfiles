@@ -18,11 +18,24 @@ if output=$(FAIL_SSH=1 bash -c "$wrapper" tailscale up); then exit 1; fi
 [[ $output == $'up\nset --ssh\ndown' ]]
 echo "SSH-only Tailscale lifecycle passed"
 
-cliphist() { wc -c; }
-export -f cliphist
-stored=$(head -c 1048576 /dev/zero | tr '\0' x | bash scripts/.local/bin/swayfx-cliphist-store text)
-[[ $stored == 1048576 ]]
-echo "1 MiB clipboard passed"
+(
+    # The image branch uses exec, so mock the binary, not a shell function.
+    tmp=$(mktemp -d)
+    trap 'rm -f "$tmp/cliphist"; rmdir "$tmp"' EXIT
+    printf '#!/bin/sh\nwc -c\n' > "$tmp/cliphist"
+    chmod +x "$tmp/cliphist"
+    export PATH="$tmp:$PATH" CLIPBOARD_STATE=data
+    store=scripts/.local/bin/swayfx-cliphist-store
+    for type in text image; do
+        stored=$(printf 'fake-data' | CLIPBOARD_STATE=sensitive bash "$store" "$type")
+        [[ -z $stored ]]
+        stored=$(printf 'fake-data' | bash "$store" "$type")
+        [[ $stored == 9 ]]
+    done
+    stored=$(head -c 1048576 /dev/zero | tr '\0' x | bash "$store" text)
+    [[ $stored == 1048576 ]]
+    echo "Clipboard sensitive text/image, normal copies and 1 MiB passed"
+)
 
 # Exercise the host script with simulated time, network and privileged operations.
 dns_test() (

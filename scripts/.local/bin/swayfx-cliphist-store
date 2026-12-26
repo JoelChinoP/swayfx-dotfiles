@@ -4,9 +4,11 @@
 # offer alongside copied images. Usage: swayfx-cliphist-store text|image
 # Verified against: cliphist(1) 0.7, wl-paste(1),
 #   https://github.com/sentriz/cliphist/blob/master/contrib/cliphist-fuzzel-img
-# Reviewed: 2026-11-07
+# Reviewed: 2026-12-25
 
 set -euo pipefail
+
+[[ ${CLIPBOARD_STATE:-} == sensitive ]] && exit 0
 
 MAX_ITEMS=500
 

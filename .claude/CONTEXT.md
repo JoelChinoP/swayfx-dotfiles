@@ -334,7 +334,9 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   profile/EPP switching, and the 92% battery charge limit.
   `supergfxctl` does not apply (7730U is iGPU-only).
 - **Clipboard**: `wl-clipboard` + `cliphist` + `wtype`. Watchers pipe through
-  `swayfx-cliphist-store`, which skips copies with fewer than 2 non-blank
+  `swayfx-cliphist-store`, which skips text and images marked sensitive
+  by `wl-paste` before buffering. Unmarked secrets are not detected.
+  It skips text with fewer than 2 non-blank
   characters and browser `<meta http-equiv>` image stubs, and caps history at
   500 items. Ghostty keeps `copy-on-select = clipboard` and herdr keeps its
   defaults. Temporary Ghostty mitigation: `clipboard-write = deny` blocks

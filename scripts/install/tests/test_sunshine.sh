@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 work=$(mktemp -d)
-trap 'rm -f "$work"/{swayfx-sunshine,swaymsg,swayfx-refresh-rate,refresh,host,switch-host,recover-host,runs,events,args,created,state,stop,disabled,restored} "$work/.config/swayfx-sunshine/"{peers,devices.json} "$work/.config/swayfx-sunshine/sunshine/"{apps.json,sunshine_state.json}
+trap 'rm -f "$work"/{swayfx-sunshine,swaymsg,swayfx-refresh-rate,refresh,host,switch-host,recover-host,runs,events,args,created,state,stop,disabled,restored,edited} "$work/.config/swayfx-sunshine/"{peers,devices.json} "$work/.config/swayfx-sunshine/sunshine/"{apps.json,sunshine_state.json}
       rmdir "$work/.config/swayfx-sunshine/sunshine" "$work/.config/swayfx-sunshine" "$work/.config" "$work"' EXIT
 export HOME=$work PATH="$work:$PATH" SWAYSOCK="$work/mock" XDG_RUNTIME_DIR="$work"
 ln -s "$PWD/scripts/.local/bin/swayfx-sunshine" "$work/swayfx-sunshine"
@@ -360,3 +360,8 @@ jq -e --arg a "$uuid_a" --arg b "$uuid_b" '.root == {uniqueid:"HOST-ID",named_de
 only_state_files
 before=$(stat -c %Y "$clients"); dedupe_clients "$clients"; [[ $(stat -c %Y "$clients") == "$before" ]]
 echo "Sunshine duplicate client repair passed"
+
+# Bash reads scripts lazily: bytes after the dispatcher must never be parsed.
+{ cat scripts/.local/bin/swayfx-sunshine; echo fi; } > "$work/edited"
+[[ $(bash "$work/edited" --status) == '{"text":""}' ]]
+echo "Sunshine survives an edit during a session passed"

@@ -562,4 +562,4 @@ case "${1:-}:$#" in
     --resize:3) resize_virtual "$2" "$3" ;;
     --session:3|--session:4) session "$2" "$3" "${4:-auto}" ;;
     *) die "Usage: swayfx-sunshine mirror|extend MOONLIGHT_IPV4 [fluid|saver]" ;;
-esac
+esac; exit # Same line: bash must not read further if the file was edited mid-session.

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Verified against: wpctl(1), pactl(1), notify-send(1), mako(5)
+# Reviewed: 2026-12-25
+# Volume keys for the selected default output, with a replaceable notice
+# naming the device and its real volume.
+set -euo pipefail
+
+[[ $# == 1 && $1 =~ ^(up|down|mute)$ ]] || { echo "Usage: ${0##*/} up|down|mute" >&2; exit 2; }
+# Keep relative changes and channel balance. Pin the notice to the same node.
+id=$(LC_ALL=C wpctl inspect @DEFAULT_AUDIO_SINK@ | awk 'NR == 1 && $1 == "id" {sub(/,$/, "", $2); print $2}')
+[[ $id =~ ^[0-9]+$ ]]
+case $1 in
+    up)   wpctl set-volume -l 1.0 "$id" 5%+ ;;
+    down) wpctl set-volume "$id" 5%- ;;
+    mute) wpctl set-mute "$id" toggle ;;
+esac
+IFS=$'\t' read -r volume muted desc < <(
+    pactl --format=json list sinks | jq -er --arg id "$id" '
+        .[] | select(.properties["object.id"] == $id) |
+        [([.volume[].value_percent | rtrimstr("%") | tonumber] | max), .mute, .description] | @tsv')
+
+title="Volumen: $volume%"
+[[ $muted != true ]] || title="Silenciado · $volume%"
+# The synchronous hint makes mako replace the previous volume notice.
+notify-send -a Volumen -t 1500 -h string:x-canonical-private-synchronous:volume \
+    -h "int:value:$volume" -- "$title" "$desc" || true

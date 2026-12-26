@@ -442,6 +442,10 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   Only Sunshine's virtual keyboard follows the profile, including live changes.
   A signal-driven top bar cast icon shows waiting/connected state;
   clicking offers cancel (default), switch mirror/extend, edit keyboard or stop.
+  Reserve the named headless output disabled while waiting; only enable it
+  on Desktop preparation at Moonlight's requested resolution. Release it on exit.
+  Keep the selected local sink after Sunshine starts capture. Volume keys
+  show the target device and level in one replaceable notice; Waybar names it.
   Extended Desktop follows Moonlight's requested resolution and bitrate.
   A switch restarts Sunshine inside the same unit: no new authorization or
   IP, but Moonlight must reopen Desktop. No idle polling.

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 work=$(mktemp -d)
-trap 'rm -f "$work"/{swayfx-sunshine,swaymsg,swayfx-refresh-rate,refresh,host,switch-host,recover-host,runs,events,args,created,state,stop} "$work/.config/swayfx-sunshine/"{peers,devices.json} "$work/.config/swayfx-sunshine/sunshine/"{apps.json,sunshine_state.json}
+trap 'rm -f "$work"/{swayfx-sunshine,swaymsg,swayfx-refresh-rate,refresh,host,switch-host,recover-host,runs,events,args,created,state,stop,disabled,restored} "$work/.config/swayfx-sunshine/"{peers,devices.json} "$work/.config/swayfx-sunshine/sunshine/"{apps.json,sunshine_state.json}
       rmdir "$work/.config/swayfx-sunshine/sunshine" "$work/.config/swayfx-sunshine" "$work/.config" "$work"' EXIT
 export HOME=$work PATH="$work:$PATH" SWAYSOCK="$work/mock"
 ln -s "$PWD/scripts/.local/bin/swayfx-sunshine" "$work/swayfx-sunshine"
@@ -16,9 +16,14 @@ notify-send() { :; }
 pactl() {
     case "$1" in
         get-default-sink)
-            if [[ -n ${local_sink:-} ]]; then echo "${mock_sink:-headphones}"
+            if [[ -f $work/restored ]]; then cat "$work/restored"
+            elif [[ -n ${local_sink:-} ]]; then echo "${mock_sink:-headphones}"
             else echo speakers; fi ;;
-        set-default-sink) echo "restore $2" >> "$work/events" ;;
+        set-default-sink) echo "$2" > "$work/restored"; echo "restore $2" >> "$work/events" ;;
+        list)
+            if [[ $3 == sinks ]]; then printf '58\tspeakers\n82\tsink-sunshine-stereo\n'
+            elif [[ ${mock_sink:-} == sink-sunshine-stereo ]]; then printf '11\t58\n12\t82\n'; fi ;;
+        move-sink-input) echo "move $2 $3" >> "$work/events" ;;
     esac
 }
 printf '%s\n' '#!/bin/bash' 'echo "$* ${BATTERY_REFRESH_MHZ:-}" >> "$HOME/refresh"' 'echo "$POWER"' > "$work/swayfx-refresh-rate"
@@ -28,6 +33,7 @@ set -e
 printf '%s\n' "$@" "LIBVA=$LIBVA_DRIVERS_PATH" > "$HOME/args"
 prep=$(jq -r '.apps[0]["prep-cmd"][0].do // empty' "$XDG_CONFIG_HOME/sunshine/apps.json")
 if [[ -n $prep ]]; then
+    [[ -f $HOME/disabled ]] || exit 66
     read -ra cmd <<< "$prep"
     SUNSHINE_CLIENT_WIDTH=2560 SUNSHINE_CLIENT_HEIGHT=1440 "${cmd[@]}"
 fi
@@ -45,10 +51,15 @@ cat > "$work/swaymsg" <<'EOF'
     case "$*" in
         *get_outputs)
             extra=''
-            if [[ -f $work/created ]]; then extra=',{"name":"HEADLESS-4","current_mode":{"width":2560,"height":1440,"refresh":75000}}'; fi
+            active=true
+            if [[ -f $work/disabled ]]; then active=false; fi
+            if [[ -f $work/created ]]; then extra=',{"name":"HEADLESS-4","active":'"$active"',"current_mode":{"width":2560,"height":1440,"refresh":75000}}'; fi
             echo '[{"name":"Panel","active":true,"focused":true,"current_mode":{"width":1920,"height":1080,"refresh":60001}},{"name":"HEADLESS-1"}'"$extra"']' ;;
         *create_output) touch "$work/created" ;;
-        *--custom*) exit "${mode_result:-0}" ;;
+        *'HEADLESS-4 disable') if [[ ${stuck:-} != active ]]; then touch "$work/disabled"; fi ;;
+        *'HEADLESS-4 enable mode --custom'*)
+            if [[ ${stuck:-} != inactive ]]; then rm -f "$work/disabled"; fi
+            exit "${mode_result:-0}" ;;
     esac
 EOF
 chmod +x "$work/swaymsg"
@@ -56,6 +67,31 @@ export POWER=ac
 (mock_sink=sink-sunshine-stereo; session mirror 192.168.1.20)
 grep -qx 'stream_audio=enabled' "$work/args"
 grep -qx 'restore speakers' "$work/events"
+grep -qx 'move 12 speakers' "$work/events"
+if grep -q '^move 11 ' "$work/events"; then exit 1; fi
+rm "$work/restored"
+(
+    local_sink=''
+    pactl() {
+        case "$1" in
+            get-default-sink) echo sink-sunshine-stereo ;;
+            *) exit 77 ;;
+        esac
+    }
+    restore_audio capture
+    restore_audio stop
+)
+(
+    local_sink=speakers
+    pactl() {
+        case "$1" in
+            get-default-sink) echo sink-sunshine-stereo ;;
+            set-default-sink) return 1 ;;
+            *) exit 77 ;;
+        esac
+    }
+    restore_audio stop 2>/dev/null
+)
 jq -e '.["192.168.1.20"].keyboard == "latam"' "$devices" >/dev/null
 [[ ! -e $state ]]
 grep -qx 'output_name=Panel' "$work/args"
@@ -66,7 +102,7 @@ export POWER=battery
 (session extend)
 [[ $(grep -c '^restore ' "$work/events") == 1 ]]
 grep -qx 'output_name=HEADLESS-4' "$work/args"
-grep -qx -- '-q -- output HEADLESS-4 mode --custom 2560x1440@48Hz' "$work/events"
+grep -qx -- '-q -- output HEADLESS-4 enable mode --custom 2560x1440@48Hz' "$work/events"
 [[ $(tail -1 "$work/events") == '-q output HEADLESS-4 unplug' ]]
 rm "$work/created"
 export mode_result=7
@@ -86,7 +122,7 @@ rm -f "$work/created"; unset mode_result
 [[ $(grep -c '2560x1440@48Hz' "$work/events") == 3 ]]
 rm "$work/created"
 (session extend '' fluid)
-grep -qx -- '-q -- output HEADLESS-4 mode --custom 2560x1440@75Hz' "$work/events"
+grep -qx -- '-q -- output HEADLESS-4 enable mode --custom 2560x1440@75Hz' "$work/events"
 if SUNSHINE_CLIENT_WIDTH='2560;exit' SUNSHINE_CLIENT_HEIGHT=1440 swayfx-sunshine --resize HEADLESS-4 75 2>/dev/null; then exit 1; fi
 if SUNSHINE_CLIENT_WIDTH=2560 SUNSHINE_CLIENT_HEIGHT=1440 swayfx-sunshine --resize eDP-1 75 2>/dev/null; then exit 1; fi
 (output=HEADLESS-4; publish extend 192.168.1.20 connected)
@@ -99,6 +135,34 @@ rm -f "$work/refresh"
 (session mirror '' fluid)
 [[ $(paste -sd'|' "$work/refresh") == '--once 60000|--once ' ]]
 echo "Sunshine mirror, extended output ownership, power profiles and cleanup passed"
+
+# A failed Sway transition must abort, not silently stream the focused panel.
+for stuck in active inactive; do
+    rm -f "$work/created" "$work/disabled"
+    set +e
+    (set -e; export stuck; session extend)
+    result=$?
+    set -e
+    [[ $result == 1 && $(tail -1 "$work/events") == '-q output HEADLESS-4 unplug' ]]
+done
+unset stuck
+rm -f "$work/created" "$work/disabled" "$work/events"
+cat > "$work/switch-host" <<'EOF2'
+#!/bin/bash
+[[ -f $HOME/disabled ]] || exit 66
+for _ in {1..60}; do [[ -e $HOME/state ]] || exit 0; sleep 0.05; done
+exit 67
+EOF2
+chmod +x "$work/switch-host"
+(image=$work/switch-host; session extend 192.168.1.20) &
+bg=$!
+for _ in {1..50}; do grep -q waiting "$state" 2>/dev/null && break; sleep 0.05; done
+[[ -f $work/disabled ]] && grep -q waiting "$state" || exit 1
+kill -TERM "$bg"
+wait "$bg"
+[[ ! -e $state && $(tail -1 "$work/events") == '-q output HEADLESS-4 unplug' ]]
+if grep -qE 'enable mode|^restore |^move ' "$work/events"; then exit 1; fi
+echo "Sunshine inactive wait, cancellation and transition failure cleanup passed"
 
 # A USR1 from the menu restarts Sunshine in the other mode within one unit.
 cat > "$work/switch-host" <<'EOF2'
@@ -164,7 +228,7 @@ done
 echo "Sunshine pairing persistence across simulated starts passed"
 
 # Exercise systemd's actual address parser without starting a network listener.
-if systemctl --user show -p Version --value >/dev/null 2>&1; then
+if [[ ${SKIP_SYSTEMD_TEST:-0} != 1 ]] && systemctl --user show -p Version --value >/dev/null 2>&1; then
     (
         ip() { echo '[{"dst":"192.168.1.20","dev":"wifi","prefsrc":"192.168.1.10"}]'; }
         sudo() {
@@ -188,6 +252,8 @@ kill() { local IFS=" "; echo "$*" > "$work/stop"; }
 fuzzel() { cat >/dev/null; echo "$choice_mock"; }
 printf '12345\textend\t192.168.1.20\tconnected\t2560×1440 · 75 Hz\n' > "$state"
 status | jq -e '.class == "connected" and (.tooltip | contains("2560×1440 · 75 Hz\n192.168.1.20"))' >/dev/null
+printf '12345\textend\t192.168.1.20\tconnected\t2560×1440 · 75 Hz\tAudio independiente\n' > "$state"
+status | jq -e '.tooltip | contains("Audio independiente")' >/dev/null
 choice_mock=0 menu --stop
 [[ ! -e $work/stop ]]
 choice_mock=1 menu --stop

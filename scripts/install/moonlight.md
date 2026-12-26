@@ -90,10 +90,16 @@ omitting the terminal argument uses the power profile.
    is on the other screen.
    For per-app audio, leave **Play audio on host** off in Moonlight.
    Sunshine briefly switches the default to its virtual output; the launcher
-   restores the previous output once capture starts. In `pavucontrol` →
+   remembers the local device before startup and restores it when capture
+   starts, without replacing a newly selected physical device. In `pavucontrol` →
    **Playback**, move only the playing apps you want to stream to the
    Sunshine output matching the client's channel layout (usually stereo).
-   With host playback enabled, Moonlight receives the local mix instead.
+   Until you route an app, remote audio may be silent. Moving a window between
+   screens does not change its audio route. With host playback enabled,
+   Moonlight receives the local mix instead. The cast tooltip reports the
+   capture mode. Volume keys target the default device, not the focused screen;
+   the notice and Waybar speaker tooltip identify that device. On disconnect,
+   the launcher moves remaining virtual streams back to the selected local sink.
 5. Stop the stream or press **Ctrl+C** in the host terminal. Start again
    with `extend` to get an additional workspace:
 
@@ -104,7 +110,10 @@ omitting the terminal argument uses the power profile.
    Move the pointer onto the extra screen to open windows there, or focus
    a window on the laptop and run `swaymsg move container to output right`
    using a Sway command launcher. Check placement with `swaymsg -t get_outputs`.
-   The new output exists only for this host run. Normal disconnect, startup
+   Sunshine needs a connector name before listening. Sway creates it active,
+   so the launcher immediately disables it and checks that it is inactive.
+   It may appear briefly at startup. While waiting, it has no usable desktop.
+   Opening **Desktop** enables it at the requested size. Normal disconnect, startup
    failure after output selection and Ctrl+C unplug it; Sway relocates its
    workspaces. Stop before suspending or changing physical monitors.
 

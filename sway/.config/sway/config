@@ -1,7 +1,7 @@
 # SwayFX desktop config.
 #
 # Verified against: https://github.com/WillPower3309/swayfx, sway(5)
-# Reviewed: 2026-12-14
+# Reviewed: 2026-12-25
 
 set $mod Mod4
 set $term ghostty
@@ -294,9 +294,9 @@ bindsym $mod+Print exec ~/.local/bin/swayfx-screenshot full
 bindsym $mod+Shift+Print exec ~/.local/bin/swayfx-screenshot edit
 bindsym XF86MonBrightnessUp exec brightnessctl set +5%
 bindsym XF86MonBrightnessDown exec brightnessctl set 5%-
-bindsym XF86AudioRaiseVolume exec wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
-bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
-bindsym XF86AudioMute exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+bindsym XF86AudioRaiseVolume exec ~/.local/bin/swayfx-volume up
+bindsym XF86AudioLowerVolume exec ~/.local/bin/swayfx-volume down
+bindsym XF86AudioMute exec ~/.local/bin/swayfx-volume mute
 bindsym XF86AudioMicMute exec wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
 bindsym XF86PowerOff exec ~/.local/bin/swayfx-powermenu
 bindsym XF86TouchpadToggle exec ~/.local/bin/swayfx-touchpad-toggle

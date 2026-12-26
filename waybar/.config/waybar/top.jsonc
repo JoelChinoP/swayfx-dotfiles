@@ -111,7 +111,7 @@
     "format": " ",
     "format-bluetooth": " ",
     "format-muted": " ",
-    "tooltip-format": "Volume: {volume}%\nScroll: adjust volume\nMiddle-click: mute or unmute",
+    "tooltip-format": "{desc}\nVolume: {volume}%\nScroll: adjust volume\nMiddle-click: mute or unmute",
     "states": {
       "silent": 0,
       "soft": 25,
@@ -120,7 +120,7 @@
     },
     "scroll-step": 5,
     "on-click": "swaymsg -q '[app_id=\"^(org[.]pulseaudio[.])?pavucontrol$\"] focus' || flock -n \"$XDG_RUNTIME_DIR/waybar-audio.lock\" pavucontrol",
-    "on-click-middle": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    "on-click-middle": "~/.local/bin/swayfx-volume mute"
   },
   "battery": {
     // Recheck after adapter events: the battery status can lag behind AC.

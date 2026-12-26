@@ -303,7 +303,14 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   (they did on 2026-11-09 when both used 5%). If hibernation is unavailable,
   both power off instead.
 - **Hibernation**: a 16 GiB `/swapfile` (zram cannot hold a hibernation
-  image) plus the mkinitcpio `resume` hook. systemd stores the image location
+  image) plus the mkinitcpio `resume` hook on BusyBox or the native
+  hibernate-resume generator and service on systemd initramfs. Stage 09
+  validates the selected path without switching initramfs engines.
+  The M1502YA opts into a systemd initrd separately via
+  `40-swayfx-asus-tpm.conf`. Keep the TPM generator, target and udev ID
+  rule together: the stock mkinitcpio 42.2 systemd hook started NvPCR
+  setup before udev had processed the TPM on this laptop.
+  systemd stores the image location
   in the `HibernateLocation` EFI variable, so no `resume=` kernel parameter
   is needed. A `tmpfiles.d` entry sets the image compressor to LZ4 at boot
   (default LZO): it decompresses much faster, shortening the CPU burst and

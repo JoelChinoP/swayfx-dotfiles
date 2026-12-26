@@ -157,8 +157,10 @@ System tuning installed by the stage:
 /etc/UPower/UPower.conf.d/50-swayfx-battery.conf
                                       # last-resort hibernate at 3%; upower
                                       # enabled at boot
+/etc/mkinitcpio.conf.d/40-swayfx-asus-tpm.conf
+                                      # M1502YA opt-in: systemd initrd with TPM synchronization
 /etc/mkinitcpio.conf.d/50-swayfx-resume.conf
-                                      # resume hook for hibernation
+                                      # BusyBox resume hook; systemd initrd has native resume
 /etc/tmpfiles.d/50-swayfx-hibernate.conf
                                       # LZ4 hibernation image compression
 /swapfile                             # 16 GiB hibernation target

@@ -556,7 +556,7 @@ fc-match 'Inter'                    | grep -qi 'Inter'        || exit 1
 **What.** Lock screen with effects, idle daemon already provided by
 stage 06, power menu, physical power-key and lid policies, UPower 3%
 last-resort hibernate policy enabled at boot, hibernation support (16 GiB swap file plus
-the mkinitcpio `resume` hook), zram, and zram-focused sysctl tuning.
+BusyBox or systemd initramfs resume support), zram, and zram-focused sysctl tuning.
 
 ```bash
 sudo pacman -S --needed --noconfirm zram-generator
@@ -576,7 +576,7 @@ swapon --show=NAME --noheadings | grep -qx /swapfile || sudo swapon /swapfile
 grep -qE '^/swapfile[[:space:]]+none[[:space:]]+swap' /etc/fstab ||
     echo '/swapfile none swap defaults 0 0' | sudo tee -a /etc/fstab
 sudo install -Dm 0644 "$ROOT/system/mkinitcpio.conf.d/50-swayfx-resume.conf" /etc/mkinitcpio.conf.d/50-swayfx-resume.conf
-sudo mkinitcpio -P   # only when the drop-in changed or the UKI initrd lacks hooks/resume
+sudo mkinitcpio -P   # only when needed for the configured resume path
 
 sudo systemctl daemon-reload
 sudo systemd-tmpfiles --create /etc/tmpfiles.d/50-swayfx-hibernate.conf   # LZ4 now and on every boot
@@ -593,7 +593,8 @@ sudo systemctl restart upower.service
 
 > Hibernation needs no `resume=` kernel parameter: on UEFI, systemd-sleep
 > stores the image location in the `HibernateLocation` EFI variable and the
-> `resume` hook runs `systemd-hibernate-resume`, which reads it. The swap file
+> BusyBox `resume` hook or systemd initrd service runs
+> `systemd-hibernate-resume`, which reads it. The swap file
 > keeps the kernel default (negative) priority so zram (priority 100) stays
 > the primary swap. Test once after installing: save work, run
 > `systemctl hibernate`, power on, and confirm the session is restored.
@@ -633,6 +634,41 @@ w /sys/module/hibernate/parameters/compressor - - - - lz4
 `system/mkinitcpio.conf.d/50-swayfx-resume.conf` inserts `resume` after
 `filesystems` only for a busybox (`udev` hook) initramfs, giving
 `HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block filesystems resume fsck)`.
+
+For a systemd initramfs the drop-in is inert. Check the embedded
+hibernate-resume generator, service and executable instead of `hooks/resume`.
+Do not switch engines in the installer. On the measured ASUS UKI, test
+`HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)`
+in a separate image first. Preserve the original entry and kernel command
+line. On mkinitcpio 42.2 the systemd hook alone left TPM setup racing
+udev on this laptop. Check for `systemd-tpm2-generator`, `tpm2.target`
+and `60-tpm2-id.rules` alongside the TPM setup unit and NvPCR definitions.
+Verify that the initrd reaches the TPM target before early setup, that
+setup succeeds before switching root, and that console input and resume work. Repeat
+the checks on the normal preset after regeneration; a standalone test
+image is not maintained by kernel updates.
+
+**M1502YA only, opt-in after testing.** On 2026-12-25 the second one-shot
+UKI initialized all four NvPCRs before switch-root. With that entry still
+available, run `bash scripts/install/asus-tpm.sh` as the desktop user.
+It backs up the original UKI on the ESP, installs `40-swayfx-asus-tpm.conf`
+before the existing resume drop-in and validates a separate image before
+replacing `arch-linux.efi`. It does not edit the preset, boot order or
+test entries. Keep the backup path printed by the script. The stock
+`linux.preset` must continue to use `/etc/mkinitcpio.conf` with drop-ins
+(no explicit `ALL_config` or `default_config`). The ALPM mkinitcpio hook
+then rebuilds the normal UKI with the same settings on kernel updates.
+
+After reboot and after the next kernel upgrade, verify `arch-linux.efi`
+was selected, `4 NvPCRs initialized` precedes switch-root in the journal
+and both service managers have no failed units. To recover on the same
+kernel, select `arch-linux-tpm-test2.efi` from systemd-boot, disable the
+new drop-in by moving it outside `*.conf`, and restore the verified
+backup. Do not restore an old kernel image over a newer kernel installation.
+The backup directory is not a boot menu entry. If merging a `.pacnew`
+changes the base HOOKS, review the drop-in first: unknown layouts stop
+the build to protect storage hooks. Do not reboot after a failed kernel
+upgrade until the installed kernel and default UKI match.
 
 `system/zram-generator.conf`:
 

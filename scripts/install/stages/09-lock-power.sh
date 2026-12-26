@@ -4,13 +4,14 @@
 # Installs zram-generator, swaylock-effects and wlogout. Writes the
 # zram-generator, zram sysctl, UPower battery, logind, mkinitcpio and tmpfiles
 # (LZ4 hibernation compressor) templates with backup. Creates the hibernation
-# swap file, rebuilds the UKI when the resume hook changes, and enables UPower
-# at boot.
+# swap file, rebuilds the UKI only when it lacks the resume mechanism of the
+# effective initramfs (busybox udev + hooks/resume, or systemd's generator,
+# service and binary), and enables UPower at boot.
 #
 # Verified against: Arch zram-generator and swaylock-effects usage,
 #   https://wiki.archlinux.org/title/Power_management/Suspend_and_hibernate,
 #   https://wiki.archlinux.org/title/Swap#Swap_file
-# Reviewed: 2026-11-08
+# Reviewed: 2026-12-25
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -20,6 +21,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "$ROOT/scripts/install/lib/common.sh"
 # shellcheck disable=SC1091
 source "$ROOT/scripts/install/lib/pkg.sh"
+# shellcheck disable=SC1091
+source "$ROOT/scripts/install/lib/uki.sh"
 
 log_info "Stage 09 - lock, power, hibernation and zram"
 
@@ -141,57 +144,33 @@ ensure_swapfile() {
     fi
 }
 
-preset_uki() {
-    sed -nE "s/^default_uki=[\"']?([^\"']+)[\"']?[[:space:]]*$/\1/p" \
-        /etc/mkinitcpio.d/linux.preset 2>/dev/null | head -n 1
-}
-
-# Inspect the UKI's embedded initramfs. Its mtime cannot be used: mkinitcpio
-# writes a reproducible (fixed, past) timestamp.
-uki_has_resume_hook() {
-    local uki="$1" tmp rc=1
-
-    command -v objcopy >/dev/null 2>&1 && command -v lsinitcpio >/dev/null 2>&1 || return 2
-    [[ -n "$uki" ]] || return 2
-    if [[ ! -e "$uki" ]] && ! sudo test -f "$uki"; then return 2; fi
-    tmp="$(mktemp)"
-    if [[ -r "$uki" ]]; then
-        objcopy -O binary --only-section=.initrd "$uki" "$tmp" 2>/dev/null || true
-    elif (( ! DRY_RUN )); then
-        sudo objcopy -O binary --only-section=.initrd "$uki" "$tmp" 2>/dev/null || true
-    fi
-    if [[ -s "$tmp" ]] && lsinitcpio "$tmp" 2>/dev/null | grep -x 'hooks/resume' >/dev/null; then
-        rc=0
-    fi
-    rm -f "$tmp"
-    return "$rc"
-}
-
 ensure_swapfile
 
-rebuild_uki=0
+dropin_changed=0
 if ! cmp -s "$RESUME_DROPIN_SRC" "$RESUME_DROPIN"; then
-    rebuild_uki=1
+    dropin_changed=1
 fi
 install_system_template "$RESUME_DROPIN_SRC" "$RESUME_DROPIN" 0644
 uki="$(preset_uki)"
+# Effective mechanism: busybox (udev + resume hook) or a systemd initramfs.
+mode="$(resume_mode)" || mode=""
+if [[ -z "$mode" ]] && (( ! DRY_RUN )); then
+    log_fatal "Cannot determine resume mode; check mkinitcpio HOOKS and drop-ins for an incompatible layout"
+    exit 1
+fi
 uki_rc=0
-if (( DRY_RUN )); then
-    uki_rc=2
-else
-    uki_has_resume_hook "$uki" || uki_rc=$?
+uki_can_resume "$uki" "$mode" || uki_rc=$?
+if [[ -n "$uki" ]] && (( uki_rc == 2 && ! DRY_RUN )); then
+    log_fatal "Cannot inspect $uki; check the ESP mount and lsinitcpio before rebuilding"
+    exit 1
 fi
-if (( uki_rc == 1 )); then
-    # The hook is configured but the current UKI was built without it.
-    rebuild_uki=1
-fi
-if (( rebuild_uki )); then
-    log_info "rebuilding the initramfs/UKI with the resume hook"
+if (( uki_rc == 1 )) || { [[ -z "$uki" && "$mode" == busybox ]] && (( dropin_changed )); }; then
+    log_info "rebuilding the initramfs/UKI with hibernation resume support (${mode:-unknown} initramfs)"
     run sudo mkinitcpio -P
 elif (( uki_rc == 2 )); then
-    log_warn "could not inspect the UKI resume hook"
+    log_warn "could not inspect the UKI resume support"
 else
-    log_ok "initramfs already includes the resume hook"
+    log_ok "$mode initramfs already includes resume support"
 fi
 
 run sudo systemctl daemon-reload
@@ -293,13 +272,10 @@ else
     (( ++errs ))
 fi
 
-if bash -c 'shopt -s nullglob
-    source /etc/mkinitcpio.conf
-    for conf in /etc/mkinitcpio.conf.d/*.conf; do source "$conf"; done
-    [[ " ${HOOKS[*]} " == *" resume "* ]]'; then
-    log_ok "mkinitcpio HOOKS include resume"
+if [[ -n "$mode" ]]; then
+    log_ok "mkinitcpio HOOKS select a $mode initramfs that resumes from hibernation"
 else
-    log_error "mkinitcpio HOOKS do not include resume"
+    log_error "mkinitcpio HOOKS include neither udev + resume nor systemd"
     (( ++errs ))
 fi
 
@@ -311,13 +287,13 @@ else
 fi
 
 uki_rc=0
-uki_has_resume_hook "$uki" || uki_rc=$?
+uki_can_resume "$uki" "$mode" || uki_rc=$?
 if (( uki_rc == 0 )); then
-    log_ok "the UKI initramfs contains the resume hook"
-elif (( uki_rc == 2 )); then
-    log_warn "could not inspect the UKI (objcopy/lsinitcpio missing or no UKI preset)"
+    log_ok "the UKI initramfs carries the $mode resume mechanism"
+elif (( uki_rc == 2 )) && [[ -z "$uki" ]]; then
+    log_warn "no default UKI configured; image validation skipped"
 else
-    log_error "the UKI initramfs lacks the resume hook; run 'sudo mkinitcpio -P'"
+    log_error "UKI validation failed; check $mode resume support and any configured ASUS TPM files"
     (( ++errs ))
 fi
 

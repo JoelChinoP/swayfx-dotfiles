@@ -282,6 +282,9 @@ paru -S --needed --noconfirm --useask --noprovides swayfx
 > `swayfx-git`, and other providers.
 > See [REFERENCES.md §SwayFX](REFERENCES.md) for the upstream notes.
 
+The optional [workspace fade patch](../scripts/install/swayfx-fade/README.md)
+targets the 0.6.1-2 AUR recipe. Stage 03 does not apply it automatically.
+
 **Validation**:
 
 ```bash

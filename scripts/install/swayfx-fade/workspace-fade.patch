@@ -1,0 +1,312 @@
+--- a/include/sway/output.h
++++ b/include/sway/output.h
+@@ -8,6 +8,7 @@
+ #include <wlr/types/wlr_output.h>
+ #include <wlr/types/wlr_scene.h>
+ #include "config.h"
++#include "sway/animation_manager.h"
+ #include "sway/tree/node.h"
+ #include "sway/tree/view.h"
+ 
+@@ -60,6 +61,9 @@
+ 	struct sway_output_state current;
+ 
+ 	struct sway_workspace *prev_active_workspace;
++	struct animation workspace_fade;
++	struct wlr_buffer *last_frame, *fade_frame;
++	struct wl_listener frame_commit;
+ 
+ 	struct wl_listener layout_destroy;
+ 	struct wl_listener destroy;
+@@ -86,6 +90,8 @@
+ };
+ 
+ struct sway_output *output_create(struct wlr_output *wlr_output);
++void output_start_fade(struct sway_output *output);
++void output_clear_fade(struct sway_output *output);
+ 
+ void output_destroy(struct sway_output *output);
+ 
+--- a/sway/desktop/output.c
++++ b/sway/desktop/output.c
+@@ -359,6 +359,65 @@
+ 	return false;
+ }
+ 
++void output_clear_fade(struct sway_output *output) {
++	finish_animation(&output->workspace_fade);
++	wlr_buffer_unlock(output->fade_frame);
++	wlr_buffer_unlock(output->last_frame);
++	output->fade_frame = output->last_frame = NULL;
++}
++
++static void handle_frame_commit(struct wl_listener *listener, void *data) {
++	struct sway_output *output = wl_container_of(listener, output, frame_commit);
++	const struct wlr_output_event_commit *event = data;
++	struct wlr_output *wlr = output->wlr_output;
++	uint32_t fields = event->state->committed;
++	if (server.session_lock.lock || root->fullscreen_global ||
++			(output->current.active_workspace && output->current.active_workspace->current.fullscreen) ||
++			fields & (WLR_OUTPUT_STATE_ENABLED |
++			WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_TRANSFORM)) {
++		output_clear_fade(output);
++		return;
++	}
++	if (!(fields & WLR_OUTPUT_STATE_BUFFER)) {
++		return;
++	}
++	// Never retain a client's direct scan-out buffer.
++	struct wlr_buffer *buffer = event->state->buffer;
++	if (!buffer || !wlr->swapchain || !wlr_swapchain_has_buffer(wlr->swapchain, buffer)
++			|| output->color_transform || !config->animation_duration_ms) {
++		output_clear_fade(output);
++		return;
++	}
++	wlr_buffer_lock(buffer);
++	wlr_buffer_unlock(output->last_frame);
++	output->last_frame = buffer;
++}
++
++static void fade_tick(void *data) {
++	struct sway_output *output = data;
++	wlr_output_schedule_frame(output->wlr_output);
++}
++
++static void fade_done(void *data) {
++	struct sway_output *output = data;
++	wlr_buffer_unlock(output->fade_frame);
++	output->fade_frame = NULL;
++}
++
++void output_start_fade(struct sway_output *output) {
++	if (server.session_lock.lock || !config->animation_duration_ms) {
++		output_clear_fade(output);
++		return;
++	}
++	if (!output->last_frame) {
++		return;
++	}
++	fade_done(output);
++	output->fade_frame = output->last_frame;
++	output->last_frame = NULL;
++	add_animation(&output->workspace_fade, fade_tick, fade_done);
++}
++
+ static int output_repaint_timer_handler(void *data) {
+ 	struct sway_output *output = data;
+ 
+@@ -380,9 +439,26 @@
+ 
+ 	struct wlr_output_state pending;
+ 	wlr_output_state_init(&pending);
++	// Blend complete frames, not translucent windows. The temporary node
++	// exists only during this output's render, never during hit testing.
++	struct wlr_scene_buffer *overlay = NULL;
++	if (output->fade_frame && !server.session_lock.lock) {
++		overlay = wlr_scene_buffer_create(&root->root_scene->tree, NULL);
++		if (overlay) {
++			int width, height;
++			wlr_output_effective_resolution(output->wlr_output, &width, &height);
++			wlr_scene_node_set_position(&overlay->node, scene_output->x, scene_output->y);
++			wlr_scene_buffer_set_transform(overlay,
++				wlr_output_transform_invert(output->wlr_output->transform));
++			wlr_scene_buffer_set_dest_size(overlay, width, height);
++			// Never occlude clients completely, even before the first tick.
++			float opacity = 1.0f - output->workspace_fade.multiplier;
++			wlr_scene_buffer_set_opacity(overlay, opacity < 1.0f ? opacity : 0.999f);
++			wlr_scene_buffer_set_buffer(overlay, output->fade_frame);
++		}
++	}
+ 	if (!wlr_scene_output_build_state(output->scene_output, &pending, &opts)) {
+-		wlr_output_state_finish(&pending);
+-		return 0;
++		goto finish;
+ 	}
+ 
+ 	if (output_can_tear(output)) {
+@@ -398,6 +474,10 @@
+ 	if (!wlr_output_commit_state(output->wlr_output, &pending)) {
+ 		sway_log(SWAY_ERROR, "Page-flip failed on output %s", output->wlr_output->name);
+ 	}
++finish:
++	if (overlay) {
++		wlr_scene_node_destroy(&overlay->node);
++	}
+ 	wlr_output_state_finish(&pending);
+ 	return 0;
+ }
+@@ -521,6 +601,8 @@
+ }
+ 
+ static void begin_destroy(struct sway_output *output) {
++	wl_list_remove(&output->frame_commit.link);
++	output_clear_fade(output);
+ 
+ 	wl_list_remove(&output->layout_destroy.link);
+ 	wl_list_remove(&output->destroy.link);
+@@ -682,6 +764,9 @@
+ 
+ 	output->server = server;
+ 	output->scene_output = scene_output;
++	output->workspace_fade = init_animation(output);
++	output->frame_commit.notify = handle_frame_commit;
++	wl_signal_add(&wlr_output->events.commit, &output->frame_commit);
+ 
+ 	wl_signal_add(&root->output_layout->events.destroy, &output->layout_destroy);
+ 	output->layout_destroy.notify = handle_layout_destroy;
+--- a/sway/desktop/transaction.c
++++ b/sway/desktop/transaction.c
+@@ -97,41 +97,6 @@
+ 	container_destroy(con);
+ }
+ 
+-static void _fade_container_update(struct sway_container *con, void *data) {
+-	// skip redundant update if the container is also being animated
+-	if (con->animation_state.animation.initialized) {
+-		return;
+-	}
+-	container_update(con);
+-}
+-
+-static void workspace_fade_update_callback(void *data) {
+-	struct sway_workspace *ws = data;
+-	if (!ws || !ws->output) {
+-		return;
+-	}
+-	// TODO: needed?
+-	output_configure_scene(ws->output, &ws->layers.tiling->node, false, NULL);
+-	workspace_for_each_container(ws, _fade_container_update, NULL);
+-}
+-
+-static void workspace_fade_complete_callback(void *data) {
+-	struct sway_workspace *ws = data;
+-	if (!ws || !ws->output) {
+-		return;
+-	}
+-	struct sway_output *output = ws->output;
+-	if (output->current.active_workspace == ws) {
+-		return;
+-	}
+-	wlr_scene_node_set_enabled(&ws->layers.tiling->node, false);
+-	wlr_scene_node_set_enabled(&ws->layers.fullscreen->node, false);
+-	for (int i = 0; i < ws->current.floating->length; i++) {
+-		struct sway_container *floater = ws->current.floating->items[i];
+-		wlr_scene_node_set_enabled(&floater->scene_tree->node, false);
+-	}
+-}
+-
+ /* Compensate for scene-graph reparenting by computing the drift between
+  * the last tracked global coordinates and the actual current global position,
+  * then applying that delta to the local scene node position
+@@ -890,58 +855,17 @@
+ 	struct sway_workspace *new_active = output->current.active_workspace;
+ 	struct sway_workspace *old_active = output->prev_active_workspace;
+ 
+-	// A workspace moved to another output is still our prev_active_workspace,
+-	// but its alpha now belongs to the output that shows it.
+-	bool old_moved_away = old_active && old_active->current.output != output;
+-
+-	bool is_ws_switch = old_active && new_active && old_active != new_active
+-		&& output->wlr_output->enabled && config->animation_duration_ms > 0 &&
+-		!(old_active->current.fullscreen || new_active->current.fullscreen);
+-
+-	if (is_ws_switch) {
+-		new_active->animation_state.from_alpha = 0.0f;
+-
+-		if (old_moved_away || (old_active->current.tiling->length == 0
+-				&& old_active->current.floating->length == 0)) {
+-			new_active->animation_state.to_alpha = 1.0f;
+-			add_animation(&new_active->animation_state.animation,
+-				workspace_fade_update_callback, NULL);
+-		} else {
+-			new_active->animation_state.to_alpha = 0.0f;
+-			float current_alpha = get_animated_value(old_active->animation_state.from_alpha,
+-				old_active->animation_state.to_alpha, &old_active->animation_state.animation);
+-			old_active->animation_state.from_alpha = current_alpha;
+-			old_active->animation_state.to_alpha = 0.0f;
+-
+-			finish_animation(&new_active->animation_state.animation);
+-			new_active->animation_state.from_alpha = 0.0f;
+-			new_active->animation_state.to_alpha = 1.0f;
+-
+-			add_animation(&old_active->animation_state.animation,
+-				workspace_fade_update_callback, workspace_fade_complete_callback);
+-			add_animation(&new_active->animation_state.animation,
+-				workspace_fade_update_callback, workspace_fade_complete_callback);
+-		}
+-	} else if (old_active && new_active && old_active != new_active
+-			&& output->wlr_output->enabled) {
+-		// Non-animated workspace switch: reset stale fade alpha so the new
+-		// active workspace isn't left fully transparent.
+-		finish_animation(&new_active->animation_state.animation);
+-		new_active->animation_state.from_alpha = 1.0f;
+-		new_active->animation_state.to_alpha = 1.0f;
+-
+-		if (!old_moved_away) {
+-			finish_animation(&old_active->animation_state.animation);
+-			old_active->animation_state.from_alpha = 1.0f;
+-			old_active->animation_state.to_alpha = 0.0f;
+-		}
++	if (!new_active || !output->wlr_output->enabled || new_active->current.fullscreen ||
++			(old_active && old_active->current.fullscreen)) {
++		output_clear_fade(output);
++	} else if (old_active && old_active != new_active) {
++		output_start_fade(output);
+ 	}
+ 
+ 	for (int i = 0; i < output->current.workspaces->length; i++) {
+ 		struct sway_workspace *child = output->current.workspaces->items[i];
+ 
+ 		bool activated = output->current.active_workspace == child && output->wlr_output->enabled;
+-		bool animating = child->animation_state.animation.initialized;
+ 
+ 		wlr_scene_node_reparent(&child->layers.tiling->node, output->layers.tiling);
+ 		wlr_scene_node_reparent(&child->layers.fullscreen->node, output->layers.fullscreen);
+@@ -949,7 +873,7 @@
+ 		for (int i = 0; i < child->current.floating->length; i++) {
+ 			struct sway_container *floater = child->current.floating->items[i];
+ 			wlr_scene_node_reparent(&floater->scene_tree->node, root->layers.floating);
+-			wlr_scene_node_set_enabled(&floater->scene_tree->node, activated || animating);
++			wlr_scene_node_set_enabled(&floater->scene_tree->node, activated);
+ 		}
+ 
+ 		if (activated) {
+@@ -982,20 +906,6 @@
+ 					area->height - gaps->top - gaps->bottom);
+ 				arrange_workspace_floating(child);
+ 			}
+-		} else if (animating && !activated) {
+-			// Workspace fading out - keep visible, alpha handled by render path
+-			struct wlr_box *area = &output->usable_area;
+-			struct side_gaps *gaps = &child->current_gaps;
+-
+-			wlr_scene_node_set_enabled(&child->layers.tiling->node, true);
+-			wlr_scene_node_set_enabled(&child->layers.fullscreen->node, false);
+-
+-			wlr_scene_node_set_position(&child->layers.tiling->node,
+-				gaps->left + area->x, gaps->top + area->y);
+-
+-			arrange_workspace_tiling(child,
+-				area->width - gaps->left - gaps->right,
+-				area->height - gaps->top - gaps->bottom);
+ 		} else {
+ 			wlr_scene_node_set_enabled(&child->layers.tiling->node, false);
+ 			wlr_scene_node_set_enabled(&child->layers.fullscreen->node, false);
+@@ -1044,6 +954,7 @@
+ 		for (int i = 0; i < root->outputs->length; i++) {
+ 			struct sway_output *output = root->outputs->items[i];
+ 			struct sway_workspace *ws = output->current.active_workspace;
++			output_clear_fade(output);
+ 
+ 			wlr_scene_output_set_position(output->scene_output, output->lx, output->ly);
+ 
+--- a/sway/lock.c
++++ b/sway/lock.c
+@@ -288,6 +288,7 @@
+ 
+ 	struct sway_output *output;
+ 	wl_list_for_each(output, &root->all_outputs, link) {
++		output_clear_fade(output);
+ 		sway_session_lock_add_output(sway_lock, output);
+ 	}
+ 

@@ -215,6 +215,8 @@ Catppuccin. The project uses a neutral very-dark palette:
 Full package list lives in [STACK.md](STACK.md). Top-level choices:
 
 - **Compositor**: SwayFX (AUR), 250 ms for window animations and workspace fades.
+  The optional local 0.6.1-2.1 build blends the previous composed frame over
+  the new desktop instead of fading both workspaces against the wallpaper.
   GTK 3 and GTK 4 both use Inter 12.
 - **Session start**: TTY1 + `exec sway` in `~/.zprofile`. **No display
   manager** in the main path. Optional Stage 99 sets up `greetd` + ReGreet

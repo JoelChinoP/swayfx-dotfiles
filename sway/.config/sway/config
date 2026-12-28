@@ -1,7 +1,7 @@
 # SwayFX desktop config.
 #
 # Verified against: https://github.com/WillPower3309/swayfx, sway(5)
-# Reviewed: 2026-12-25
+# Reviewed: 2026-12-28
 
 set $mod Mod4
 set $term ghostty
@@ -47,7 +47,7 @@ gaps vertical 1
 # A lone tiled/tabbed group stays flush with the workspace when maximized.
 smart_gaps on
 corner_radius 10
-animation_duration_ms 125
+animation_duration_ms 250
 # DEVIATION: native Sway cannot add real per-tab margins or inner corner
 # radii. Adjacent 2px title borders provide a 4px seam inside the tab strip.
 titlebar_border_thickness 2

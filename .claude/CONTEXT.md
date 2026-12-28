@@ -214,7 +214,7 @@ Catppuccin. The project uses a neutral very-dark palette:
 
 Full package list lives in [STACK.md](STACK.md). Top-level choices:
 
-- **Compositor**: SwayFX (AUR), 125 ms window opening/closing animations.
+- **Compositor**: SwayFX (AUR), 250 ms for window animations and workspace fades.
   GTK 3 and GTK 4 both use Inter 12.
 - **Session start**: TTY1 + `exec sway` in `~/.zprofile`. **No display
   manager** in the main path. Optional Stage 99 sets up `greetd` + ReGreet

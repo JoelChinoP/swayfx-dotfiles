@@ -919,7 +919,7 @@ gaps vertical        1
 # Keep a lone tiled/tabbed group flush to the workspace when maximized.
 smart_gaps           on
 corner_radius        10
-animation_duration_ms 125
+animation_duration_ms 250
 titlebar_border_thickness 2
 titlebar_padding      4 3
 title_align           center

@@ -193,7 +193,10 @@ Catppuccin. The project uses a neutral very-dark palette:
 - **Shadows**: disabled globally for GPU/battery savings.
 - **Corners**: `corner_radius 10`.
 - **Borders**: `default_border pixel 3`, `default_floating_border pixel 3`,
-  `smart_borders no`. A lone floating window keeps its 3 px resize border.
+  `smart_borders on`: a lone tiled window loses its border in the same
+  transaction as its resize (a daemon `border none` afterwards forced a second
+  client resize and stuttered the move animation). A lone floating window
+  keeps its 3 px resize border.
   Clicking the wallpaper leaves the resize border in place but removes the
   yellow focus highlight until a window is focused again.
 - **Outer gaps**: 1 px horizontal and vertical when the tiling area is shared.
@@ -230,7 +233,7 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   ([scripts/install/swayfx-patches](../scripts/install/swayfx-patches/README.md))
   blends the previous composed frame over the new desktop, samples animations
   once per drawn frame and adds the `animation` command. The Sway config tunes
-  it to open 350 ms, close 180 ms, move 280 ms and workspace 240 ms; stock
+  it to open 350 ms, close 180 ms, move 360 ms and workspace 240 ms; stock
   SwayFX rejects that command and keeps 250 ms for everything.
   New xdg_shell windows float at the default size and first cascade slot
   before their first frame, so they open with a single animation.
@@ -309,6 +312,8 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   `Power`. A project systemd/udev helper separately owns CPU boost, frequency
   ceilings, USB autosuspend, and Bluetooth: AC uses 3.4 GHz with boost
   enabled; battery uses 2.0 GHz with boost disabled. No TDP tuning is used.
+  On AC, refresh a stale nominal ACPI cap only when all Processor cooling
+  states are idle. Verify every policy and show effective limits in Waybar.
 - **Battery safety**: `asusd` limits charging to 92%. Ignore peripheral
   power supplies. The 5% policy preempts the 10% countdown. Restore only
   the original audio output after an alarm. While discharging,

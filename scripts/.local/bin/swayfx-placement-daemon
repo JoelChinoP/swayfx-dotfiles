@@ -426,10 +426,13 @@ def update_borders(conn, tree=None) -> None:
         if getattr(con, "fullscreen_mode", 0):
             set_border(con, "none")
         elif not is_floating(con):
-            set_border(
-                con,
-                "none" if tiled_count <= 1 or in_tab_group(con) else "pixel",
-            )
+            if in_tab_group(con):
+                set_border(con, "none")
+            elif tiled_count > 1:
+                set_border(con, "pixel")
+            # A lone tiled window is left alone: smart_borders hides its
+            # border in the resize transaction, while a command here forces
+            # a second client resize that stutters the move animation.
         else:
             set_border(con, "pixel")
 
@@ -871,6 +874,10 @@ def self_test() -> None:
     assert not has_tabbed_parent(office)  # Autosplit still checks the direct parent.
     tabs.layout = "splith"
     assert not in_tab_group(office)
+    cycle_ws.nodes = [split]
+    split.parent = cycle_ws
+    update_borders(cycle_conn)
+    assert not focus_commands  # Lone tiled window: smart_borders hides it.
     sentinel = cycle_window(40, app_id="test", marks=[NO_PLACE_MARK])
     cycle_ws.nodes = [Stub(nodes=[active_tab, hidden_tab])]
     cycle_ws.floating_nodes = [sentinel, floating_x11]

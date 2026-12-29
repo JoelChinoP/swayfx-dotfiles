@@ -912,7 +912,7 @@ client.urgent            $bg $crit    #ffffff $bg $crit
 
 # === SwayFX visuals ===
 default_border       pixel 3
-smart_borders        no
+smart_borders        on
 default_floating_border pixel 3
 floating_modifier    $mod normal
 focus_follows_mouse  no
@@ -927,7 +927,7 @@ animation_duration_ms 250
 # DEVIATION: `animation` only exists in the local build described in
 # scripts/install/swayfx-patches. Stock SwayFX rejects it, swaymsg -q keeps
 # that silent and every animation then follows animation_duration_ms.
-exec_always swaymsg -q 'animation open duration 350 curve 0.2 0 0 1 scale 0.8; animation close duration 180 curve 0.3 0 1 1 scale 0.86; animation move duration 280 curve 0.2 0 0 1; animation workspace duration 240'
+exec_always swaymsg -q 'animation open duration 350 curve 0.2 0 0 1 scale 0.8; animation close duration 180 curve 0.3 0 1 1 scale 0.86; animation move duration 360 curve 0.25 0.1 0.25 1; animation workspace duration 240'
 titlebar_border_thickness 2
 titlebar_padding      4 3
 title_align           center

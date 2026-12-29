@@ -1,6 +1,7 @@
 /* Bottom taskbar.
- * Verified against: waybar(5), waybar-wlr-taskbar(5), waybar-sway-scratchpad(5)
- * Reviewed: 2026-12-14
+ * Verified against: waybar(5), waybar-wlr-taskbar(5), waybar-sway-scratchpad(5),
+ * GTK 3 CSS properties (transition)
+ * Reviewed: 2026-12-28
  *
  * NOTE: #taskbar usa GtkImage (icono real del icon theme) dentro de GtkButton
  * → centra solo. Los #custom-* usan GtkLabel con glifos Nerd Font.
@@ -37,6 +38,7 @@ window#waybar {
   font-size: 24px;
   margin: 0 3px;
   padding: 0 4px;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 #launchers,
@@ -63,6 +65,7 @@ window#waybar {
 #scratchpad {
   padding: 0 12px;
   border-radius: 26px;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 #custom-terminal:hover,
@@ -81,6 +84,9 @@ window#waybar {
   color: @text-dim;
   margin: 5px 4px;
   padding: 4px;
+  /* Only colors and opacity ease; sizes and positions never animate. */
+  transition: background-color 150ms ease-out, border-color 150ms ease-out,
+    color 150ms ease-out, opacity 150ms ease-out, box-shadow 150ms ease-out;
 }
 
 #taskbar button:first-child {
@@ -105,4 +111,6 @@ window#waybar {
 #taskbar button.urgent {
   background: @crit;
   color: @bg;
+  /* Alerts appear at once. */
+  transition: none;
 }

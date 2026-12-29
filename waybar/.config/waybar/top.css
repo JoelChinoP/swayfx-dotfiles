@@ -1,7 +1,7 @@
 /* Top bar — estilo cinta (ribbon)
  * No usa _pill.css; el bar es opaco edge-to-edge.
- * Verified against: waybar(5)
- * Reviewed: 2026-12-25
+ * Verified against: waybar(5), GTK 3 CSS properties (transition)
+ * Reviewed: 2026-12-28
  */
 
 * {
@@ -48,6 +48,8 @@ window#waybar {
 #mode {
   background: transparent;
   padding: 0 9px;
+  /* Hover and state colors ease in; sizes and positions never animate. */
+  transition: background-color 120ms ease-out, color 150ms ease-out;
 }
 
 .modules-right label {
@@ -180,6 +182,8 @@ window#waybar {
   /* separación entre workspaces */
   padding: 0 2px;
   /* aire horizontal alrededor del número */
+  transition: background-color 160ms ease-out, color 160ms ease-out,
+    box-shadow 160ms ease-out;
 }
 
 #workspaces button.empty {
@@ -211,6 +215,8 @@ window#waybar {
   background: #f38ba8;
   /* @crit */
   color: #1e1e2e;
+  /* Alerts appear at once. */
+  transition: none;
 }
 
 #mode {
@@ -229,6 +235,8 @@ window#waybar {
 #network.disconnected,
 #custom-notifications.dnd {
   color: #f38ba8;
+  /* Alerts appear at once. */
+  transition: none;
 }
 
 #custom-cpucap {

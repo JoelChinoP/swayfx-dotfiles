@@ -282,8 +282,9 @@ paru -S --needed --noconfirm --useask --noprovides swayfx
 > `swayfx-git`, and other providers.
 > See [REFERENCES.md §SwayFX](REFERENCES.md) for the upstream notes.
 
-The optional [workspace fade patch](../scripts/install/swayfx-fade/README.md)
-targets the 0.6.1-2 AUR recipe. Stage 03 does not apply it automatically.
+The optional [local patches](../scripts/install/swayfx-patches/README.md)
+(workspace crossfade and animation engine) target the 0.6.1-2 AUR recipe.
+Stage 03 does not apply them; the dotfiles work on both builds.
 
 **Validation**:
 
@@ -923,6 +924,10 @@ gaps vertical        1
 smart_gaps           on
 corner_radius        10
 animation_duration_ms 250
+# DEVIATION: `animation` only exists in the local build described in
+# scripts/install/swayfx-patches. Stock SwayFX rejects it, swaymsg -q keeps
+# that silent and every animation then follows animation_duration_ms.
+exec_always swaymsg -q 'animation open duration 350 curve 0.2 0 0 1 scale 0.8; animation close duration 180 curve 0.3 0 1 1 scale 0.86; animation move duration 280 curve 0.2 0 0 1; animation workspace duration 240'
 titlebar_border_thickness 2
 titlebar_padding      4 3
 title_align           center
@@ -980,7 +985,8 @@ exec_always ~/.local/bin/swayfx-daemon-watch ~/.local/bin/swayfx-battery-alert -
 # If quirks appear, disable it and accept activation without minimize.
 scratchpad_minimize  enable
 # See sway/config for the guarded first-frame rule: float ordinary windows
-# before drawing, skip marked tiles on reload and cascade on window::floating.
+# before drawing (xdg_shell ones at the default size and first cascade slot),
+# skip marked tiles on reload and cascade on window::floating.
 for_window [window_type="dialog"] floating enable
 for_window [window_role="pop-up"] floating enable
 for_window [title="Picture-in-Picture"] floating enable, sticky enable
@@ -988,11 +994,13 @@ for_window [title="Picture-in-Picture"] floating enable, sticky enable
 bindsym $mod+m            move scratchpad
 bindsym $mod+Shift+m      scratchpad show
 bindsym $mod+Shift+f      fullscreen toggle
-bindsym $mod+f            exec ~/.local/bin/swayfx-maximize
-bindsym $mod+w            exec ~/.local/bin/swayfx-placement-daemon --tabbed
+# `nop <action>` bindings are answered by the resident placement daemon from
+# its binding events, so a key press does not start a new Python process.
+bindsym $mod+f            nop maximize
+bindsym $mod+w            nop tabbed
 bindsym --release --whole-window button1 nop desktop-focus
-bindsym Mod1+Tab          exec ~/.local/bin/swayfx-placement-daemon --focus-back
-bindsym Mod1+Shift+Tab    exec ~/.local/bin/swayfx-placement-daemon --focus-prev
+bindsym Mod1+Tab          nop focus-back
+bindsym Mod1+Shift+Tab    nop focus-prev
 bindsym $mod+Tab          workspace back_and_forth
 # bindsym $mod+v splitv  # Fibonacci owns split orientation
 # bindsym $mod+c splith
@@ -1144,6 +1152,9 @@ window#waybar { background: transparent; }
 #taskbar button { margin: 5px 4px; padding: 4px; border-radius: 26px; background: transparent; border: 1px solid transparent; }
 #taskbar button.fullscreen, #taskbar button.active { background: alpha(@accent, 0.15); border-color: @accent; }
 #taskbar button.minimized { opacity: 0.65; }
+/* Both bars ease colors, borders and opacity on hover and state changes
+   (120-160 ms). Sizes and positions never animate; urgent and critical
+   states use `transition: none`. */
 ```
 
 ### 3.7. `starship/.config/starship.toml`

@@ -5,7 +5,7 @@
 > **this file wins**. If anything is ambiguous, leave a `TODO:` and explain why
 > instead of guessing.
 >
-> Last reviewed: 2026-11-12.
+> Last reviewed: 2026-12-28.
 
 ---
 
@@ -94,6 +94,13 @@ creation order. `Alt+Shift+Tab` cycles backwards in that creation order and
 wraps within the current workspace. Focusing another window follows Sway's
 native behavior, including leaving fullscreen when it obscures the target.
 
+`$mod+f`, `$mod+Shift+space`, `$mod+w`, `Alt+Tab` and `Alt+Shift+Tab` are
+`bindsym ... nop <action>` bindings. The resident placement daemon answers
+them from its binding events in about 2 ms; starting Python for each key
+press took about 150 ms. They do nothing while that daemon is down;
+`swayfx-daemon-watch` restarts it and `swayfx-maximize` and the daemon's
+command-line flags still work without it.
+
 > **Upstream warning about `scratchpad_minimize`**: the SwayFX README says
 > "we recommend keeping this setting off, as there are many kinks to iron
 > out here." We enable it on purpose — it is the only way to get true
@@ -179,6 +186,10 @@ Catppuccin. The project uses a neutral very-dark palette:
 - **Opacity**: Sway applies `0.85` to Ghostty and `0.92` to Nautilus and
   GNOME Text Editor, including text and titles. Ghostty stays internally
   opaque so terminal apps with explicit backgrounds get the same effect.
+- **Blur cost**: measured on the Vega 8 at 1920x1080 (2026-12-28, on
+  battery). Blur adds 1.2 to 2.0 ms of GPU time per frame and a frame takes
+  2.2 to 3.9 ms in total, under a quarter of a 60 Hz frame. `blur_passes 2`
+  saves at most 0.6 ms and `blur_xray` nothing, so passes 3 / radius 5 stay.
 - **Shadows**: disabled globally for GPU/battery savings.
 - **Corners**: `corner_radius 10`.
 - **Borders**: `default_border pixel 3`, `default_floating_border pixel 3`,
@@ -215,8 +226,14 @@ Catppuccin. The project uses a neutral very-dark palette:
 Full package list lives in [STACK.md](STACK.md). Top-level choices:
 
 - **Compositor**: SwayFX (AUR), 250 ms for window animations and workspace fades.
-  The optional local 0.6.1-2.1 build blends the previous composed frame over
-  the new desktop instead of fading both workspaces against the wallpaper.
+  The optional local 0.6.1-2.2 build
+  ([scripts/install/swayfx-patches](../scripts/install/swayfx-patches/README.md))
+  blends the previous composed frame over the new desktop, samples animations
+  once per drawn frame and adds the `animation` command. The Sway config tunes
+  it to open 350 ms, close 180 ms, move 280 ms and workspace 240 ms; stock
+  SwayFX rejects that command and keeps 250 ms for everything.
+  New xdg_shell windows float at the default size and first cascade slot
+  before their first frame, so they open with a single animation.
   GTK 3 and GTK 4 both use Inter 12.
 - **Session start**: TTY1 + `exec sway` in `~/.zprofile`. **No display
   manager** in the main path. Optional Stage 99 sets up `greetd` + ReGreet
@@ -235,6 +252,9 @@ Full package list lives in [STACK.md](STACK.md). Top-level choices:
   and after Ghostty's surface action, focus only an unambiguous desktop
   entry match. Only critical battery alerts bypass Do Not Disturb.
 - **Bars**: two waybar instances (top: status; bottom: pinned + taskbar).
+  Hover and state changes ease colors, borders and opacity over 120 to
+  160 ms. Sizes and positions never animate; urgent and critical states
+  switch at once.
 - **Calendar popup**: `waycal` (AUR), toggled from the clock. Escape,
   outside clicks and workspace/focus changes close the popup and its
   input surface together without adding an application to the taskbar.

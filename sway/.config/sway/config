@@ -48,6 +48,10 @@ gaps vertical 1
 smart_gaps on
 corner_radius 10
 animation_duration_ms 250
+# DEVIATION: `animation` only exists in the local build described in
+# scripts/install/swayfx-patches. Stock SwayFX rejects it, swaymsg -q keeps
+# that silent and every animation then follows animation_duration_ms.
+exec_always swaymsg -q 'animation open duration 350 curve 0.2 0 0 1 scale 0.8; animation close duration 180 curve 0.3 0 1 1 scale 0.86; animation move duration 280 curve 0.2 0 0 1; animation workspace duration 240'
 # DEVIATION: native Sway cannot add real per-tab margins or inner corner
 # radii. Adjacent 2px title borders provide a 4px seam inside the tab strip.
 titlebar_border_thickness 2
@@ -74,6 +78,8 @@ layer_effects "wlogout" {
     blur enable
     shadows disable
 }
+# Measured on the Vega 8 (2026-12-28): blur adds 1.2 to 2.0 ms of GPU time
+# per frame; 2 passes save at most 0.6 ms and xray nothing, so these stay.
 blur_passes 3
 blur_radius 5
 
@@ -167,12 +173,14 @@ bindsym $mod+Shift+e exec $files
 bindsym $mod+Shift+t exec $editor
 
 # Desktop-like actions.
+# `nop <action>` bindings are answered by the resident placement daemon from
+# its binding events, so a key press does not start a new Python process.
 bindsym $mod+q kill
 bindsym $mod+Shift+f fullscreen toggle
-bindsym $mod+f exec ~/.local/bin/swayfx-maximize
+bindsym $mod+f nop maximize
 # Ventana completa real: alterna la ventana enfocada entre tiled (ocupa
 # todo bajo la barra, no arrastrable) y la geometría flotante anterior.
-bindsym $mod+Shift+space exec ~/.local/bin/swayfx-maximize
+bindsym $mod+Shift+space nop maximize
 bindsym $mod+m move scratchpad
 bindsym $mod+Shift+m scratchpad show
 
@@ -180,8 +188,8 @@ bindsym $mod+Shift+m scratchpad show
 # Notify the border daemon on release; Sway must handle the press to focus the workspace.
 bindsym --release --whole-window button1 nop desktop-focus
 # Alt+Tab toggles recent windows; Shift keeps stable backward cycling.
-bindsym Mod1+Tab exec ~/.local/bin/swayfx-placement-daemon --focus-back
-bindsym Mod1+Shift+Tab exec ~/.local/bin/swayfx-placement-daemon --focus-prev
+bindsym Mod1+Tab nop focus-back
+bindsym Mod1+Shift+Tab nop focus-prev
 bindsym $mod+h focus left
 bindsym $mod+j focus down
 bindsym $mod+k focus up
@@ -203,7 +211,7 @@ bindsym $mod+Shift+Right move right
 
 # Layouts and splits.
 # DEVIATION: target the workspace root so Fibonacci depth does not change scope.
-bindsym $mod+w exec ~/.local/bin/swayfx-placement-daemon --tabbed
+bindsym $mod+w nop tabbed
 bindsym $mod+e layout toggle split
 # DEVIATION: the daemon chooses Fibonacci splits after windows join tiling;
 # on floating windows these commands only create invisible one-child wrappers.
@@ -316,9 +324,16 @@ for_window [title="Picture-in-Picture"] floating enable, sticky enable
 
 # Float before the first frame. The temporary mark is scoped to this command
 # list; exclude saved tiles on reload and let Brave start tiled.
+# Size and position match DEFAULT_WINDOW_* and the first cascade slot
+# (SIDE_MARGIN) in swayfx-placement-daemon: the client draws its first frame
+# at the final size and the daemon at most nudges it, so the window opens
+# with one animation instead of popping in at the center and morphing.
+# Only for xdg_shell: X11 transients must keep their own size and Sway has
+# no transient_for criteria, so X11 windows are floated and left to the daemon.
 for_window [tiling] mark --add _swayfx_opening; \
     [floating con_mark="^_swayfx_opening$"] unmark _swayfx_opening; \
     [con_mark="^_swayfx_(maximize_|no_place$)"] unmark _swayfx_opening; \
     [app_id="(?i)^brave(-browser|-origin(-beta|-nightly)?)?$"] unmark _swayfx_opening; \
     [class="(?i)^brave(-browser|-origin(-beta|-nightly)?)$"] unmark _swayfx_opening; \
+    [con_mark="^_swayfx_opening$" shell="xdg_shell"] floating enable, resize set 1000 600, move position 80 80; \
     [con_mark="^_swayfx_opening$"] floating enable, unmark _swayfx_opening

@@ -5,11 +5,11 @@
  pkgname="swayfx"
  pkgver=0.6.1
 -pkgrel=2
-+pkgrel=2.1
++pkgrel=2.2
  license=("MIT")
  pkgdesc="SwayFX: Sway, but with eye candy!"
  makedepends=(
-@@ -55,13 +55,17 @@
+@@ -55,13 +55,18 @@
          50-systemd-user.conf
          sway-portals.conf)
  sha512sums=(
@@ -23,6 +23,7 @@
  
 +prepare() {
 +        patch -d "swayfx-${pkgver}" -Np1 < "$startdir/workspace-fade.patch"
++        patch -d "swayfx-${pkgver}" -Np1 < "$startdir/animation-engine.patch"
 +}
 +
  build() {

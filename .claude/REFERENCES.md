@@ -100,6 +100,22 @@ Some references (e.g. vaelixd) use `blur on`. Upstream README only lists
 internal alias, but `enable|disable` is the documented form and we use
 that.
 
+### 1.5.1. Local patches (not upstream)
+
+Checked 2026-12-28: the AUR package is 0.6.1-2 and upstream 0.6.2 has neither
+of these, so they live in
+[scripts/install/swayfx-patches](../scripts/install/swayfx-patches/README.md).
+
+- Workspace crossfade over the last composited frame, and an animation
+  engine sampled once per drawn frame with the `animation` command
+  (per-kind duration, cubic-bezier curve and pop scale). Both are local.
+- A view mapped again while its close animation runs aborts stock 0.6.1
+  ("Expected a saved buffer", upstream issue
+  [#557](https://github.com/wlrfx/swayfx/issues/557)). The patch
+  carries the fix proposed in upstream PR
+  [#620](https://github.com/wlrfx/swayfx/pull/620), still open.
+  Drop it when a release includes that fix.
+
 ### 1.6. Tab titles and technical marks
 
 - `titlebar_padding` includes `titlebar_border_thickness`; with the

@@ -2,13 +2,16 @@
 """SwayFX window placement, focus, layout, and border policy daemon."""
 
 # Verified against: https://github.com/altdesktop/i3ipc-python, sway-ipc(7)
-# Reviewed: 2026-12-21
+# Reviewed: 2026-12-28
 
 from __future__ import annotations
 
+import contextlib
 import html
+import io
 import sys
 import time
+import traceback
 from typing import Iterable, Optional
 
 try:
@@ -525,9 +528,14 @@ def on_layout_event(conn, _event) -> None:
 
 
 def on_binding(conn, event) -> None:
-    # Clicking the workspace does not emit window::focus or change workspace.
-    if event.binding.command == "nop desktop-focus":
-        update_borders(conn)
+    action = BINDING_ACTIONS.get(event.binding.command)
+    if action is None:
+        return
+    try:
+        action(conn)
+    except Exception:
+        # One-shot helpers isolated their failures; keep placement alive too.
+        traceback.print_exc()
 
 
 def on_window_title(conn, event) -> None:
@@ -590,6 +598,24 @@ def reconcile_maximize_marks(conn, tree=None) -> None:
             con.command(f"mark --add {MAXIMIZE_MARK_PREFIX}{con.id}")
 
 
+def reorder_commands(current_ids: list[int], desired_ids: list[int]) -> list[str]:
+    """Swaps that turn one sibling order into another over the same windows."""
+    current_ids = list(current_ids)
+    commands = []
+    for index, desired_id in enumerate(desired_ids):
+        if current_ids[index] == desired_id:
+            continue
+        other_index = current_ids.index(desired_id)
+        commands.append(
+            f'[con_id="{desired_id}"] swap container with con_id {current_ids[index]}'
+        )
+        current_ids[index], current_ids[other_index] = (
+            current_ids[other_index],
+            current_ids[index],
+        )
+    return commands
+
+
 def set_workspace_tabbed(conn) -> None:
     tree = conn.get_tree()
     focused = tree.find_focused()
@@ -608,16 +634,19 @@ def set_workspace_tabbed(conn) -> None:
     tiled = [con for con in visible_workspace_windows(ws) if not is_floating(con)]
     if not tiled:
         return
-    marked = []
+    desired_ids = [con.id for con in tiled]
+    batch = []
+    swaps = []
+    unmarks = []
+    fixes = []
     try:
         parent_ids = {
             getattr(getattr(con, "parent", None), "id", None) for con in tiled
         }
         if len(parent_ids) > 1:
             # Moving leaves through a temporary workspace collapses arbitrary
-            # Fibonacci wrappers. Keep the focused leaf visible so Super+w
-            # never exposes an empty workspace between IPC commands.
-            # ponytail: stage only siblings; a placeholder surface is needless.
+            # Fibonacci wrappers. The focused leaf stays put: Sway re-inserts
+            # every returning leaf right after it, so the order is known.
             stage = f"_swayfx_tab_stage_{ws.id}"
             if getattr(ws, "num", -1) >= 0:
                 destination = f"number {ws.num}"
@@ -625,48 +654,49 @@ def set_workspace_tabbed(conn) -> None:
                 escaped_name = ws.name.replace("\\", "\\\\").replace('"', '\\"')
                 destination = f'"{escaped_name}"'
 
+            staged = [con for con in tiled if con.id != focused.id]
             for con in tiled:
                 mark = f"{NO_AUTOSPLIT_MARK_PREFIX}{con.id}"
-                con.command(f"mark --add {mark}")
-                marked.append((con, mark))
-            staged = [con for con in tiled if con.id != focused.id]
-            for con in staged:
-                con.command(f"move container to workspace {stage}")
-            for con in staged:
-                con.command(f"move container to workspace {destination}")
+                batch.append(f'[con_id="{con.id}"] mark --add {mark}')
+                unmarks.append(f'[con_id="{con.id}"] unmark {mark}')
+            for target in (stage, destination):
+                batch += [
+                    f'[con_id="{con.id}"] move container to workspace {target}'
+                    for con in staged
+                ]
+            swaps = reorder_commands(
+                [focused.id] + [con.id for con in reversed(staged)], desired_ids
+            )
 
-        target = find_by_id(conn.get_tree(), tiled[0].id)
-        if target is not None:
-            target.command("layout tabbed")
+        # One IPC message is one transaction: Sway never draws the staging
+        # workspace, the untabbed group or a transient tab order.
+        batch.append(f'[con_id="{tiled[0].id}"] layout tabbed')
+        conn.command("; ".join(batch + swaps))
 
-        desired_ids = [con.id for con in tiled]
+        # Safety net in case Sway inserted the leaves in another order.
         first = find_by_id(conn.get_tree(), desired_ids[0])
-        parent = getattr(first, "parent", None)
         current_ids = [
             child.id
-            for child in (getattr(parent, "nodes", None) or [])
+            for child in (getattr(getattr(first, "parent", None), "nodes", None) or [])
             if child.id in desired_ids
         ]
         if len(current_ids) == len(desired_ids):
-            for index, desired_id in enumerate(desired_ids):
-                if current_ids[index] == desired_id:
-                    continue
-                other_index = current_ids.index(desired_id)
-                con = find_by_id(conn.get_tree(), desired_id)
-                if con is not None:
-                    con.command(f"swap container with con_id {current_ids[index]}")
-                current_ids[index], current_ids[other_index] = (
-                    current_ids[other_index],
-                    current_ids[index],
-                )
+            fixes = reorder_commands(current_ids, desired_ids)
     finally:
-        for con, mark in marked:
-            con.command(f"unmark {mark}")
-
-    focused = find_by_id(conn.get_tree(), focused.id)
-    if focused is not None:
-        focused.command("focus")
+        conn.command("; ".join(fixes + unmarks + [f'[con_id="{focused.id}"] focus']))
     update_borders(conn)
+
+
+# `bindsym ... nop <action>` reaches the resident connection in about 1 ms;
+# starting Python for every key press took about 110 ms on this laptop.
+BINDING_ACTIONS = {
+    # Clicking the workspace does not emit window::focus or change workspace.
+    "nop desktop-focus": update_borders,
+    "nop focus-back": focus_workspace_window,
+    "nop focus-prev": lambda conn: focus_workspace_window(conn, -1),
+    "nop maximize": lambda conn: toggle_maximize(conn.get_tree().find_focused()),
+    "nop tabbed": set_workspace_tabbed,
+}
 
 
 def self_test() -> None:
@@ -762,6 +792,14 @@ def self_test() -> None:
     assert restore_intent_marks(restoring) == [f"{RESTORE_MARK_PREFIX}42"]
     assert is_scratchpad_window(minimized)
     assert has_tabbed_parent(tabbed_child)
+    assert reorder_commands([5, 8, 7, 6], [5, 6, 7, 8]) == [
+        '[con_id="6"] swap container with con_id 8'
+    ]
+    assert reorder_commands([7, 5, 6], [5, 6, 7]) == [
+        '[con_id="5"] swap container with con_id 7',
+        '[con_id="6"] swap container with con_id 7',
+    ]
+    assert reorder_commands([1, 2], [1, 2]) == []
     assert friendly_title("brave-origin", "Nueva pestaña - Brave Origin") == (
         "Brave Origin - Nueva pestaña"
     )
@@ -869,6 +907,17 @@ def self_test() -> None:
     cycle_focus = hidden_tab
     assert focus_workspace_window(cycle_conn, -1) == 0
     assert focus_commands.pop() == (30, "focus")
+
+    # Keybindings run the same code through binding events; a failing or
+    # unknown action leaves the daemon running.
+    on_binding(cycle_conn, Stub(binding=Stub(command="nop focus-prev")))
+    assert focus_commands.pop() == (30, "focus")
+    on_binding(cycle_conn, Stub(binding=Stub(command="nop focus-back")))
+    assert focus_commands.pop() == (20, "focus")
+    on_binding(cycle_conn, Stub(binding=Stub(command="nop unknown")))
+    with contextlib.redirect_stderr(io.StringIO()) as log:
+        on_binding(Stub(), Stub(binding=Stub(command="nop maximize")))
+    assert "AttributeError" in log.getvalue() and not focus_commands
 
     # Minimized, moved, and closed windows are absent from this workspace.
     cycle_focus = active_tab

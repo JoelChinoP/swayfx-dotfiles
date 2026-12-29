@@ -1,0 +1,727 @@
+--- a/include/sway/animation_manager.h
++++ b/include/sway/animation_manager.h
+@@ -2,14 +2,32 @@
+ #define _SWAY_ANIMATION_MANAGER_H
+ 
+ #include <stdbool.h>
++#include <time.h>
+ #include <wayland-util.h>
+ 
+ struct sway_container;
++struct sway_output;
+ struct sway_server;
+ 
++enum animation_type {
++	ANIMATION_OPEN,
++	ANIMATION_CLOSE,
++	ANIMATION_MOVE,
++	ANIMATION_WORKSPACE,
++	ANIMATION_TYPES,
++};
++
++struct animation_tuning {
++	float duration_ms; // negative: follow animation_duration_ms
++	float curve[4]; // cubic-bezier control points: x1 y1 x2 y2
++	float scale; // open: initial size factor, close: final size factor
++};
++
+ // TODO: make animation just a pointer to progress, make multiplier and callback private
+ struct animation {
+ 	struct wl_list link;
++	enum animation_type type;
++	struct timespec start;
+ 	float progress;
+ 	void *data;
+ 	float multiplier;
+@@ -22,15 +40,19 @@
+ 
+ struct animation init_animation(void *data);
+ 
+-void refresh_animation_manager_timing();
+-
+-void add_animation(struct animation *animation, void (*update_callback)(void *),
+-	void (*complete_callback)(void *));
++void add_animation(struct animation *animation, enum animation_type type,
++	void (*update_callback)(void *), void (*complete_callback)(void *));
+ 
+ void finish_animation(struct animation *animation);
+ 
+ void start_animations();
+ 
++/**
++ * Sample every animation for the frame about to be drawn on output (NULL when
++ * no output is presenting). Returns whether any animation is still running.
++ */
++bool step_animations(struct sway_output *output);
++
+ float get_animated_value(float from, float to, const struct animation *animation);
+ 
+ #endif
+--- a/include/sway/commands.h
++++ b/include/sway/commands.h
+@@ -109,6 +109,7 @@
+ sway_cmd cmd_exec_process;
+ 
+ sway_cmd cmd_allow_tearing;
++sway_cmd cmd_animation;
+ sway_cmd cmd_animation_duration_ms;
+ sway_cmd cmd_assign;
+ sway_cmd cmd_bar;
+--- a/include/sway/config.h
++++ b/include/sway/config.h
+@@ -491,6 +491,7 @@
+  */
+ struct sway_config {
+ 	float animation_duration_ms;
++	struct animation_tuning animations[ANIMATION_TYPES];
+ 	int corner_radius;
+ 	bool smart_corner_radius;
+ 
+--- a/include/sway/output.h
++++ b/include/sway/output.h
+@@ -78,6 +78,7 @@
+ 	uint32_t refresh_nsec;
+ 	int max_render_time; // In milliseconds
+ 	struct wl_event_source *repaint_timer;
++	int frame_retries; // commits failed in a row and retried by the timer
+ 
+ 	bool allow_tearing;
+ 	bool hdr;
+--- a/sway/animation_manager.c
++++ b/sway/animation_manager.c
+@@ -1,4 +1,6 @@
+-#include <assert.h>
++#include <math.h>
++#include <time.h>
++#include <wlr/types/wlr_output.h>
+ #include "sway/animation_manager.h"
+ #include "sway/config.h"
+ #include "sway/output.h"
+@@ -8,9 +10,11 @@
+ #include "sway/tree/node.h"
+ #include "sway/tree/root.h"
+ 
++// Output frames sample the animations. The timer only steps them while no
++// output presents (powered off or disabled), so they still complete.
++#define WATCHDOG_MS 50
++
+ struct animation_manager {
+-	float tick_time;
+-	float progress_delta;
+ 	struct wl_event_source *tick;
+ 	struct wl_list animations;
+ } animation_manager;
+@@ -26,15 +30,69 @@
+ 	};
+ }
+ 
+-static float ease_out_cubic(float p) {
+-	return pow(p - 1, 3) + 1;
++static float animation_duration(enum animation_type type) {
++	if (!config->animation_duration_ms) {
++		return 0.0f; // the global setting switches every animation off
++	}
++	float duration = config->animations[type].duration_ms;
++	return duration < 0.0f ? config->animation_duration_ms : duration;
++}
++
++static float bezier(float p1, float p2, float t) {
++	float u = 1.0f - t;
++	return 3.0f * u * u * t * p1 + 3.0f * u * t * t * p2 + t * t * t;
++}
++
++// CSS cubic-bezier(x1, y1, x2, y2); x is monotonic for x1 and x2 in [0, 1]
++static float ease(const float *curve, float x) {
++	if (x <= 0.0f || x >= 1.0f) {
++		return x <= 0.0f ? 0.0f : 1.0f;
++	}
++	float low = 0.0f, high = 1.0f;
++	for (int i = 0; i < 16; i++) {
++		float t = (low + high) / 2.0f;
++		if (bezier(curve[0], curve[2], t) < x) {
++			low = t;
++		} else {
++			high = t;
++		}
++	}
++	return bezier(curve[1], curve[3], (low + high) / 2.0f);
++}
++
++static double elapsed_ms(const struct timespec *from, const struct timespec *to) {
++	return (to->tv_sec - from->tv_sec) * 1000.0 +
++		(to->tv_nsec - from->tv_nsec) / 1000000.0;
+ }
+ 
+-static int animation_timer() {
++// The frame drawn now is shown at the next refresh: sample the animations
++// for that moment, so the first frame already moves and the last is on time.
++static float presentation_delay_ms(struct sway_output *output,
++		const struct timespec *now) {
++	if (!output || !output->refresh_nsec) {
++		return 0.0f;
++	}
++	double refresh = output->refresh_nsec / 1000000.0;
++	double since = elapsed_ms(&output->last_presentation, now);
++	return since < 0.0 ? refresh : refresh - fmod(since, refresh);
++}
++
++bool step_animations(struct sway_output *output) {
++	if (wl_list_empty(&animation_manager.animations)) {
++		return false;
++	}
++
++	struct timespec now;
++	clock_gettime(CLOCK_MONOTONIC, &now);
++	float delay = presentation_delay_ms(output, &now);
++
+ 	struct animation *animation, *tmp;
+ 	wl_list_for_each_reverse_safe(animation, tmp, &animation_manager.animations, link) {
+-		animation->progress = MIN(animation->progress + animation_manager.progress_delta, 1.0f);
+-		animation->multiplier = ease_out_cubic(animation->progress);
++		float duration = animation_duration(animation->type);
++		float elapsed = elapsed_ms(&animation->start, &now) + delay;
++		animation->progress = duration > 0.0f ? MIN(elapsed / duration, 1.0f) : 1.0f;
++		animation->multiplier = ease(config->animations[animation->type].curve,
++				animation->progress);
+ 
+ 		if (animation->update) {
+ 			animation->update(animation->data);
+@@ -48,26 +106,31 @@
+ 		}
+ 	}
+ 
+-	if (!wl_list_empty(&animation_manager.animations)) {
+-		wl_event_source_timer_update(animation_manager.tick,
+-				animation_manager.tick_time);
++	if (wl_list_empty(&animation_manager.animations)) {
++		return false;
+ 	}
++	wl_event_source_timer_update(animation_manager.tick, WATCHDOG_MS);
++	return true;
++}
++
++static int animation_watchdog(void *data) {
++	step_animations(NULL);
+ 	return 0;
+ }
+ 
+-void add_animation(struct animation *animation, void (*update_callback)(void *),
+-		void (*complete_callback)(void *)) {
+-	if (!config->animation_duration_ms) {
++void add_animation(struct animation *animation, enum animation_type type,
++		void (*update_callback)(void *), void (*complete_callback)(void *)) {
++	// remove previous instances of this animation
++	finish_animation(animation);
++	if (!animation_duration(type)) {
+ 		if (complete_callback) {
+ 			complete_callback(animation->data);
+ 		}
+ 		return;
+ 	}
+-	// remove previous instances of this animation
+-	if (animation->initialized) {
+-		wl_list_remove(&animation->link);
+-	}
+ 
++	animation->type = type;
++	clock_gettime(CLOCK_MONOTONIC, &animation->start);
+ 	animation->progress = 0.0f;
+ 	animation->multiplier = 0.0f;
+ 	animation->initialized = true;
+@@ -86,39 +149,20 @@
+ }
+ 
+ void start_animations() {
+-	if (!config->animation_duration_ms) {
++	if (wl_list_empty(&animation_manager.animations)) {
+ 		return;
+ 	}
+-	assert(animation_manager.tick);
+-
+-	wl_event_source_timer_update(animation_manager.tick, 1);
+-}
+-
+-static float get_fastest_output_refresh_ms() {
+-	float fastest_output_refresh_ms = 16.6667; // fallback to 60 Hz
+ 	for (int i = 0; i < root->outputs->length; ++i) {
+ 		struct sway_output *output = root->outputs->items[i];
+-		if (output->refresh_nsec > 0) {
+-			float output_refresh_ms = output->refresh_nsec / 1000000.0;
+-			fastest_output_refresh_ms = MIN(fastest_output_refresh_ms, output_refresh_ms);
+-		}
++		wlr_output_schedule_frame(output->wlr_output);
+ 	}
+-	return fastest_output_refresh_ms;
+-}
+-
+-void refresh_animation_manager_timing() {
+-	if (!config || !root) {
+-		return;
+-	}
+-	animation_manager.tick_time = get_fastest_output_refresh_ms();
+-	animation_manager.progress_delta = animation_manager.tick_time / config->animation_duration_ms;
++	wl_event_source_timer_update(animation_manager.tick, WATCHDOG_MS);
+ }
+ 
+ void animation_manager_init(struct sway_server *server) {
+ 	animation_manager.tick = wl_event_loop_add_timer(server->wl_event_loop,
+-			animation_timer, NULL);
++			animation_watchdog, NULL);
+ 	wl_list_init(&animation_manager.animations);
+-	refresh_animation_manager_timing();
+ }
+ 
+ static float lerp(float a, float b, float t) {
+@@ -131,4 +175,3 @@
+ 	}
+ 	return lerp(from, to, animation->multiplier);
+ }
+-
+--- a/sway/commands/animation.c
++++ b/sway/commands/animation.c
+@@ -0,0 +1,74 @@
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++#include "sway/commands.h"
++#include "sway/config.h"
++
++struct cmd_results *cmd_animation(int argc, char **argv) {
++	struct cmd_results *error = NULL;
++	if ((error = checkarg(argc, "animation", EXPECTED_AT_LEAST, 3))) {
++		return error;
++	}
++
++	static const char *types[ANIMATION_TYPES] = {
++		[ANIMATION_OPEN] = "open",
++		[ANIMATION_CLOSE] = "close",
++		[ANIMATION_MOVE] = "move",
++		[ANIMATION_WORKSPACE] = "workspace",
++	};
++	int type = 0;
++	while (type < ANIMATION_TYPES && strcasecmp(argv[0], types[type]) != 0) {
++		type++;
++	}
++	if (type == ANIMATION_TYPES) {
++		return cmd_results_new(CMD_INVALID,
++			"Expected 'animation <open|close|move|workspace> <property> <value>'");
++	}
++
++	// Validate the whole command before changing anything
++	struct animation_tuning tuning = config->animations[type];
++	for (int i = 1; i < argc;) {
++		const char *property = argv[i++];
++		int count = strcasecmp(property, "curve") == 0 ? 4 : 1;
++		float values[4];
++		for (int j = 0; j < count; j++, i++) {
++			char *end = NULL;
++			if (i < argc) {
++				values[j] = strtof(argv[i], &end);
++			}
++			if (!end || end == argv[i] || *end) {
++				return cmd_results_new(CMD_INVALID,
++					"animation: '%s' needs %d number(s)", property, count);
++			}
++		}
++
++		if (strcasecmp(property, "duration") == 0) {
++			// surely no one wants an animation longer than 5 seconds
++			if (!(values[0] >= 0.0f && values[0] <= 5000.0f)) {
++				return cmd_results_new(CMD_FAILURE,
++					"animation: duration must be between 0 and 5000");
++			}
++			tuning.duration_ms = values[0];
++		} else if (count == 4) {
++			for (int j = 0; j < count; j++) {
++				if (!(values[j] >= 0.0f && values[j] <= 1.0f)) {
++					return cmd_results_new(CMD_FAILURE,
++						"animation: curve points must be between 0 and 1");
++				}
++			}
++			memcpy(tuning.curve, values, sizeof(tuning.curve));
++		} else if (strcasecmp(property, "scale") == 0 && type <= ANIMATION_CLOSE) {
++			if (!(values[0] >= 0.1f && values[0] <= 1.0f)) {
++				return cmd_results_new(CMD_FAILURE,
++					"animation: scale must be between 0.1 and 1");
++			}
++			tuning.scale = values[0];
++		} else {
++			return cmd_results_new(CMD_INVALID,
++				"animation: unknown property '%s' for %s", property, types[type]);
++		}
++	}
++
++	config->animations[type] = tuning;
++	return cmd_results_new(CMD_SUCCESS, NULL);
++}
+--- a/sway/commands/animation_duration_ms.c
++++ b/sway/commands/animation_duration_ms.c
+@@ -21,7 +21,6 @@
+ 	}
+ 
+ 	config->animation_duration_ms = val;
+-	refresh_animation_manager_timing();
+ 
+ 	return cmd_results_new(CMD_SUCCESS, NULL);
+ }
+--- a/sway/commands.c
++++ b/sway/commands.c
+@@ -42,6 +42,7 @@
+ 
+ /* Keep alphabetized */
+ static const struct cmd_handler handlers[] = {
++	{ "animation", cmd_animation },
+ 	{ "animation_duration_ms", cmd_animation_duration_ms },
+ 	{ "assign", cmd_assign },
+ 	{ "bar", cmd_bar },
+--- a/sway/config.c
++++ b/sway/config.c
+@@ -352,6 +352,14 @@
+ 
+ 	// SwayFX defaults
+ 	config->animation_duration_ms = 0.0f;
++	for (int i = 0; i < ANIMATION_TYPES; i++) {
++		// ease-out cubic and the 80% pop of the original animations
++		config->animations[i] = (struct animation_tuning){
++			.duration_ms = -1.0f,
++			.curve = { 1.0f / 3.0f, 1.0f, 2.0f / 3.0f, 1.0f },
++			.scale = 0.8f,
++		};
++	}
+ 
+ 	config->corner_radius = 0;
+ 	config->smart_corner_radius = false;
+--- a/sway/desktop/output.c
++++ b/sway/desktop/output.c
+@@ -371,6 +371,10 @@
+ 	const struct wlr_output_event_commit *event = data;
+ 	struct wlr_output *wlr = output->wlr_output;
+ 	uint32_t fields = event->state->committed;
++	// A frame event follows every commit, also one made elsewhere (modeset):
++	// a retry of a failed frame is no longer due.
++	output->frame_retries = 0;
++	wl_event_source_timer_update(output->repaint_timer, 0);
+ 	if (server.session_lock.lock || root->fullscreen_global ||
+ 			(output->current.active_workspace && output->current.active_workspace->current.fullscreen) ||
+ 			fields & (WLR_OUTPUT_STATE_ENABLED |
+@@ -415,17 +419,39 @@
+ 	fade_done(output);
+ 	output->fade_frame = output->last_frame;
+ 	output->last_frame = NULL;
+-	add_animation(&output->workspace_fade, fade_tick, fade_done);
++	add_animation(&output->workspace_fade, ANIMATION_WORKSPACE, fade_tick, fade_done);
+ }
+ 
++// A frame that could not be committed is tried again after this long: while
++// animations run, then this many more times. After that it waits for the next
++// request, as stock does.
++#define FRAME_RETRY_MS 50
++#define FRAME_RETRIES 20
++
+ static int output_repaint_timer_handler(void *data) {
+ 	struct sway_output *output = data;
+ 
+ 	output->wlr_output->frame_pending = false;
++	// a frame event may come before a pending retry
++	wl_event_source_timer_update(output->repaint_timer, 0);
+ 	if (!output->wlr_output->enabled) {
+ 		return 0;
+ 	}
+ 
++	// Damage made while drawing (animation steps, the fade overlay) must not
++	// queue an idle frame: after a failed commit it would run at once, fail
++	// again and spin. frame_pending blocks it until the commit or the retry.
++	output->wlr_output->frame_pending = true;
++	bool flipped = false;
++
++	// Sample the animations in the frame that draws them. Committing even
++	// without damage brings the next frame event, so they stay paced by this
++	// output's refresh, not by a timer.
++	bool animating = step_animations(output);
++	if (animating) {
++		wlr_output_update_needs_frame(output->wlr_output);
++	}
++
+ 	output_configure_scene(output, &root->root_scene->tree.node, false, NULL);
+ 
+ 	struct wlr_scene_output_state_options opts = {
+@@ -434,6 +460,7 @@
+ 
+ 	struct wlr_scene_output *scene_output = output->scene_output;
+ 	if (!wlr_scene_output_needs_frame(scene_output)) {
++		output->wlr_output->frame_pending = false;
+ 		return 0;
+ 	}
+ 
+@@ -471,14 +498,32 @@
+ 		}
+ 	}
+ 
++	output->wlr_output->frame_pending = false;
+ 	if (!wlr_output_commit_state(output->wlr_output, &pending)) {
+ 		sway_log(SWAY_ERROR, "Page-flip failed on output %s", output->wlr_output->name);
+ 	}
++	// set by a commit that will be followed by a frame event
++	flipped = output->wlr_output->frame_pending;
++	output->wlr_output->frame_pending = true;
+ finish:
+ 	if (overlay) {
+ 		wlr_scene_node_destroy(&overlay->node);
+ 	}
+ 	wlr_output_state_finish(&pending);
++	if (flipped) {
++		return 0;
++	}
++	if (animating || output->frame_retries < FRAME_RETRIES) {
++		// No frame event will follow: try again shortly. frame_pending stays
++		// set until then, so no other output's animation step can run this
++		// handler at once.
++		if (!animating) {
++			output->frame_retries++;
++		}
++		wl_event_source_timer_update(output->repaint_timer, FRAME_RETRY_MS);
++	} else {
++		output->wlr_output->frame_pending = false;
++	}
+ 	return 0;
+ }
+ 
+@@ -649,19 +694,7 @@
+ 	}
+ 
+ 	output->last_presentation = output_event->when;
+-
+-	// refresh_nsec is only known once the output actually presents a frame,
+-	// which happens after animation_manager_init() has already run (and
+-	// therefore already computed tick_time using the 60Hz fallback, since
+-	// no output had a valid refresh_nsec yet). Recompute animation timing
+-	// whenever the reported refresh rate changes (first present, or a
+-	// runtime refresh rate change e.g. VRR) so it doesn't get stuck on the
+-	// fallback until the next config reload.
+-	uint32_t refresh_nsec = output_event->refresh;
+-	if (output->refresh_nsec != refresh_nsec) {
+-		output->refresh_nsec = refresh_nsec;
+-		refresh_animation_manager_timing();
+-	}
++	output->refresh_nsec = output_event->refresh;
+ }
+ 
+ static void handle_request_state(struct wl_listener *listener, void *data) {
+--- a/sway/desktop/transaction.c
++++ b/sway/desktop/transaction.c
+@@ -21,8 +21,6 @@
+ #include "list.h"
+ #include "log.h"
+ 
+-#define POPIN_FACTOR 0.8f
+-
+ struct sway_transaction {
+ 	struct wl_event_source *timer;
+ 	list_t *instructions;   // struct sway_transaction_instruction *
+@@ -74,6 +72,19 @@
+ 		return;
+ 	}
+ 
++	// A closing container whose view was mapped again must not arrange it:
++	// that would take the view's scene tree away from its new container.
++	if (con->view && con->view->container != con) {
++		return;
++	}
++
++	// Arranging enables the container. One that a transaction has hidden
++	// (inactive workspace, scratchpad) or never placed must stay hidden.
++	int lx, ly;
++	if (!wlr_scene_node_coords(&con->scene_tree->node, &lx, &ly)) {
++		return;
++	}
++
+ 	int width = get_animated_value(con->animation_state.from_width,
+ 		con->animation_state.to_width, &con->animation_state.animation);
+ 	int height = get_animated_value(con->animation_state.from_height,
+@@ -93,7 +104,11 @@
+ 
+ static void close_anim_complete_callback(void *data) {
+ 	struct sway_container *con = data;
+-	view_remove_saved_buffer(con->view);
++	// A view mapped again during the close animation belongs to a new
++	// container, which owns (and may have removed) the saved buffer.
++	if (con->view->container == con && con->view->saved_surface_tree) {
++		view_remove_saved_buffer(con->view);
++	}
+ 	container_destroy(con);
+ }
+ 
+@@ -139,17 +154,19 @@
+ 					con->animation_state.from_alpha = get_animated_value(con->animation_state.from_alpha,
+ 						con->animation_state.to_alpha, &con->animation_state.animation);
+ 					con->animation_state.to_alpha = 0.0f;
+-					con->animation_state.from_width = get_animated_value(con->animation_state.from_width,
+-						con->animation_state.to_width, &con->animation_state.animation);
+-					con->animation_state.from_height = get_animated_value(con->animation_state.from_height,
+-						con->animation_state.to_height, &con->animation_state.animation);
++					// the size on screen; the animation targets are unset for
++					// windows that were arranged without ever being animated
++					con->animation_state.from_width = MAX(0, con->animation_state.current_width);
++					con->animation_state.from_height = MAX(0, con->animation_state.current_height);
++					float scale = config->animations[ANIMATION_CLOSE].scale;
+ 					con->animation_state.to_x = con->animation_state.from_x +
+-						(con->animation_state.from_width * (1.0f - POPIN_FACTOR)) / 2.0f;
++						(con->animation_state.from_width * (1.0f - scale)) / 2.0f;
+ 					con->animation_state.to_y = con->animation_state.from_y +
+-						(con->animation_state.from_height * (1.0f - POPIN_FACTOR)) / 2.0f;
+-					con->animation_state.to_width = con->animation_state.from_width * POPIN_FACTOR;
+-					con->animation_state.to_height = con->animation_state.from_height * POPIN_FACTOR;
+-					add_animation(&con->animation_state.animation, anim_update_callback, close_anim_complete_callback);
++						(con->animation_state.from_height * (1.0f - scale)) / 2.0f;
++					con->animation_state.to_width = con->animation_state.from_width * scale;
++					con->animation_state.to_height = con->animation_state.from_height * scale;
++					add_animation(&con->animation_state.animation, ANIMATION_CLOSE,
++						anim_update_callback, close_anim_complete_callback);
+ 				} else {
+ 					container_destroy(node->sway_container);
+ 				}
+@@ -369,7 +386,11 @@
+ 
+ static void arrange_inactive_child(struct sway_container *child,
+ 		int width, int height, int y_pos) {
+-	finish_animation(&child->animation_state.animation);
++	if (child->animation_state.animation.initialized) {
++		finish_animation(&child->animation_state.animation);
++		// its title bar was just drawn with the animated alpha
++		container_update(child);
++	}
+ 	wlr_scene_node_set_position(&child->scene_tree->node, 0, y_pos);
+ 	child->animation_state.current_width = width;
+ 	child->animation_state.current_height = height;
+@@ -695,50 +716,85 @@
+ 	}
+ }
+ 
++static bool has_pending_instruction(struct sway_node *node) {
++	struct sway_transaction *pending = server.pending_transaction;
++	for (int i = 0; pending && i < pending->instructions->length; i++) {
++		struct sway_transaction_instruction *instruction = pending->instructions->items[i];
++		if (instruction->node == node) {
++			return true;
++		}
++	}
++	return false;
++}
++
+ static void arrange_container(struct sway_container *con,
+ 		int width, int height, int x, int y, bool title_bar, int gaps) {
++	struct animation *animation = &con->animation_state.animation;
+ 	if (!config->animation_duration_ms || !con->view
+ 			|| con->animation_state.seat_is_resizing
+ 			|| con->animation_state.seat_is_moving_float) {
+-		finish_animation(&con->animation_state.animation);
++		finish_animation(animation);
+ 
+ 		_arrange_container(con, width, height, x, y, title_bar, gaps);
+ 		return;
+ 	}
+ 
+-	if (con->animation_state.to_x == x &&
++	// a held pop-in (see below) starts once the container is arranged again
++	bool held = animation->initialized && animation->progress < 0.0f;
++	if (!held && con->animation_state.to_x == x &&
+ 			con->animation_state.to_y == y &&
+ 			con->animation_state.to_width == width &&
+ 			con->animation_state.to_height == height) {
+-		if (!con->animation_state.animation.initialized ||
+-				con->animation_state.animation.progress >= 1.0f) {
++		if (!animation->initialized || animation->progress >= 1.0f) {
+ 			_arrange_container(con, width, height, x, y, title_bar, gaps);
++		} else {
++			// its running animation only draws containers that are enabled
++			wlr_scene_node_set_enabled(&con->scene_tree->node, true);
+ 		}
+ 		return;
+ 	}
+ 
++	bool first = con->animation_state.from_x == -1;
+ 	con->animation_state.to_x = x;
+ 	con->animation_state.to_y = y;
+ 	con->animation_state.to_width = width;
+ 	con->animation_state.to_height = height;
+ 	con->animation_state.to_alpha = 1.0f;
+ 
+-	// open animation — pop-in: grow from center while fading in
+-	if (con->animation_state.from_x == -1) {
+-		con->animation_state.from_x = x + width * (1.0f - POPIN_FACTOR) / 2.0f;
+-		con->animation_state.from_y = y + height * (1.0f - POPIN_FACTOR) / 2.0f;
+-		con->animation_state.from_width = width * POPIN_FACTOR;
+-		con->animation_state.from_height = height * POPIN_FACTOR;
++	// open animation — pop-in: grow from center while fading in. A window
++	// placed again before its pop-in became visible opens at the new place.
++	if (first || held || (animation->initialized &&
++			animation->type == ANIMATION_OPEN && animation->multiplier < 0.05f)) {
++		float scale = config->animations[ANIMATION_OPEN].scale;
++		con->animation_state.from_x = x + width * (1.0f - scale) / 2.0f;
++		con->animation_state.from_y = y + height * (1.0f - scale) / 2.0f;
++		con->animation_state.from_width = width * scale;
++		con->animation_state.from_height = height * scale;
+ 		con->animation_state.from_alpha = 0.0f;
+-		add_animation(&con->animation_state.animation, anim_update_callback, NULL);
++		add_animation(animation, ANIMATION_OPEN, anim_update_callback, NULL);
++		if (first && animation->initialized && has_pending_instruction(&con->node)) {
++			// A newer transaction already includes this window, typically
++			// its placement by for_window or an IPC client right after it
++			// mapped. Hold the pop-in until that transaction is applied,
++			// which cannot take longer than its timeout, so the window
++			// appears once and at its final geometry.
++			animation->start.tv_nsec += server.txn_timeout_ms * 1000000L;
++			animation->progress = -1.0f;
++		}
+ 	} else {
+ 		// move animation
+ 		snap_animation_position(con);
+ 		con->animation_state.from_width = con->animation_state.current_width;
+ 		con->animation_state.from_height = con->animation_state.current_height;
+ 		con->animation_state.from_alpha = get_animated_value(con->animation_state.from_alpha,
+-			con->animation_state.to_alpha, &con->animation_state.animation);
+-		add_animation(&con->animation_state.animation, anim_update_callback, NULL);
++			con->animation_state.to_alpha, animation);
++		add_animation(animation, ANIMATION_MOVE, anim_update_callback, NULL);
++	}
++
++	if (!animation->initialized) {
++		// this kind of animation is switched off
++		_arrange_container(con, width, height, x, y, title_bar, gaps);
++		return;
+ 	}
+ 
+ 	// arrange at starting state to "win" position race between animation start and the reparent
+--- a/sway/meson.build
++++ b/sway/meson.build
+@@ -44,6 +44,7 @@
+ 	'config/seat.c',
+ 	'config/input.c',
+ 
++	'commands/animation.c',
+ 	'commands/animation_duration_ms.c',
+ 	'commands/allow_tearing.c',
+ 	'commands/assign.c',
+--- a/sway/sway.5.scd
++++ b/sway/sway.5.scd
+@@ -418,9 +418,18 @@
+ The following commands may be used either in the configuration file or at
+ runtime.
+ 
++*animation* open|close|move|workspace [duration <ms>] [curve <x1> <y1> <x2> <y2>] [scale <factor>]
++	Tunes one kind of animation. _duration_ replaces *animation_duration_ms*
++	for that kind (0 makes it instant). _curve_ is a CSS-style cubic-bezier
++	with every point between 0 and 1; the default, 0.333 1 0.667 1, is an
++	ease-out cubic. _scale_ (0.1 to 1, default 0.8) is the size a window
++	opens from or closes to. _move_ covers resizing and rearranging;
++	_workspace_ is the fade between workspaces. Reloading the configuration
++	restores the defaults.
++
+ animation_duration_ms <value>
+-	Determines the duration of the animation applied to opening and closing
+-	windows, between 0 (no animation) and 5000 (5 seconds).
++	Determines the duration of every animation, between 0 (no animation at
++	all) and 5000 (5 seconds). See *animation* for per-kind values.
+ 
+ *assign* <criteria> [→] [workspace] [number] <workspace>
+ 	Assigns windows matching _criteria_ (see *CRITERIA* for details) to

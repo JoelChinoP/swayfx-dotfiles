@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verified against: cpupower-frequency-set(1), Linux power_supply sysfs, rfkill(8)
-# Reviewed: 2026-08-26
+# Verified against: cpupower-frequency-set(1), Linux 7.3.10 thermal and cpufreq sysfs, rfkill(8)
+# Reviewed: 2026-12-28
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -57,6 +57,20 @@ apply_boost() {
     echo "Applied CPU boost: $enabled"
 }
 
+refresh_idle_package() {
+    local dev first=""
+
+    # DEVIATION: ACPI can retain the boost-off ceiling after battery resume.
+    # One idle Processor refreshes this package. Never clear active cooling.
+    for dev in /sys/class/thermal/cooling_device*; do
+        [[ -r "$dev/type" && $(< "$dev/type") == Processor ]] || continue
+        [[ -r "$dev/cur_state" && $(< "$dev/cur_state") == 0 ]] || return 0
+        first="${first:-$dev}"
+    done
+    [[ -n "$first" && $(< "$first/cur_state") == 0 ]] || return 0
+    printf '0\n' > "$first/cur_state" || echo "Warning: ACPI refresh failed" >&2
+}
+
 apply_usb_autosuspend() {
     local control="$1"
     local applied=0 dev
@@ -87,41 +101,48 @@ apply_bluetooth() {
     fi
 }
 
-if has_ac_power; then
-    profile="AC"
-    max_khz="$AC_MAX_KHZ"
-    boost="$AC_BOOST"
-    usb_control="on"
-    bluetooth="$AC_BLUETOOTH"
-else
-    profile="battery"
-    max_khz="$BATTERY_MAX_KHZ"
-    boost="$BATTERY_BOOST"
-    usb_control="auto"
-    bluetooth="$BATTERY_BLUETOOTH"
-fi
+apply_policy() {
+    local profile=$1 max_khz=$2 boost=$3 usb_control=$4 bluetooth=$5 file actual
 
-apply_boost "$boost"
-apply_usb_autosuspend "$usb_control"
-apply_bluetooth "$bluetooth"
+    apply_boost "$boost"
+    apply_usb_autosuspend "$usb_control"
+    apply_bluetooth "$bluetooth"
 
-if ! compgen -G '/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_max_freq' >/dev/null; then
-    echo "No cpufreq scaling_max_freq files found; skipping CPU ceiling."
-    exit 0
-fi
-
-if command -v cpupower >/dev/null 2>&1; then
-    if cpupower frequency-set -u "${max_khz}kHz"; then
-        echo "Applied $profile CPU frequency ceiling: ${max_khz} kHz"
-        exit 0
+    if ! compgen -G '/sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq' >/dev/null; then
+        echo "No cpufreq scaling_max_freq files found; skipping CPU ceiling."
+        return 0
     fi
 
-    echo "cpupower failed; falling back to sysfs." >&2
-fi
+    if ! command -v cpupower >/dev/null 2>&1 || ! cpupower frequency-set -u "${max_khz}kHz"; then
+        echo "cpupower unavailable or failed; falling back to sysfs." >&2
+        apply_with_sysfs "$max_khz"
+    fi
 
-if apply_with_sysfs "$max_khz"; then
-    echo "Applied $profile CPU frequency ceiling via sysfs: ${max_khz} kHz"
-else
-    echo "Failed to apply CPU frequency ceiling." >&2
-    exit 1
-fi
+    if [[ $profile == AC && $boost == 1 && $max_khz -gt 2000000 ]]; then
+        for file in /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq; do
+            if [[ $(< "$file") == 2000000 ]]; then
+                refresh_idle_package
+                break
+            fi
+        done
+    fi
+
+    echo "Requested $profile CPU frequency ceiling: ${max_khz} kHz"
+    for file in /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq; do
+        actual=$(< "$file")
+        if [[ $actual != "$max_khz" ]]; then
+            echo "Warning: $file is $actual kHz, requested $max_khz kHz" >&2
+        fi
+    done
+}
+
+# A second start can be coalesced while this oneshot is running.
+while true; do
+    if has_ac_power; then
+        apply_policy AC "$AC_MAX_KHZ" "$AC_BOOST" on "$AC_BLUETOOTH"
+        if has_ac_power; then break; fi
+    else
+        apply_policy battery "$BATTERY_MAX_KHZ" "$BATTERY_BOOST" auto "$BATTERY_BLUETOOTH"
+        if ! has_ac_power; then break; fi
+    fi
+done

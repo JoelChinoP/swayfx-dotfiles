@@ -1,7 +1,9 @@
-# Verified against: systemd.service(5)
-# Reviewed: 2026-08-24
+# Verified against: systemd.service(5), systemd.unit(5)
+# Reviewed: 2026-12-28
 
 [Unit]
+# DEVIATION: Duplicate power events must not rate-limit the final transition.
+StartLimitIntervalSec=0
 Description=SwayFX CPU and device policy by power source
 Documentation=man:cpupower-frequency-set(1)
 ConditionPathExistsGlob=/sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq

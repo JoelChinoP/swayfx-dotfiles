@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verified against: waybar-custom(5), Linux power_supply sysfs
-# Reviewed: 2026-12-15
+# Verified against: waybar-custom(5), Linux power_supply and cpufreq sysfs
+# Reviewed: 2026-12-28
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -23,10 +23,28 @@ has_ac_power() {
 
 if has_ac_power; then
     class="ac"
-    tooltip='CPU · Plugged in\nFrequency limit: 3.4 GHz'
+    source_label="Con corriente"
 else
     class="battery"
-    tooltip='CPU · On battery\nFrequency limit: 2.0 GHz'
+    source_label="En batería"
 fi
 
+min=0 max=0
+for file in /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq; do
+    [[ -r "$file" ]] || continue
+    read -r khz < "$file" || continue
+    [[ $khz =~ ^[0-9]+$ ]] || continue
+    if (( !min || khz < min )); then min=$khz; fi
+    if (( khz > max )); then max=$khz; fi
+done
+
+limit="no disponible"
+if (( min )); then
+    LC_NUMERIC=C printf -v limit '%.1f' "${min}e-6"
+    if (( max != min )); then
+        LC_NUMERIC=C printf -v limit '%s–%.1f' "$limit" "${max}e-6"
+    fi
+    limit+=" GHz"
+fi
+tooltip="CPU · $source_label\\nLímite efectivo: $limit"
 printf '{"text":"󰍛","class":"%s","tooltip":"%s"}\n' "$class" "$tooltip"

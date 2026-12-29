@@ -260,6 +260,9 @@ be retired.
   `Power`) and the 92% charge threshold. `cpu-frequency-limit` owns the
   ceilings, boost, USB autosuspend, and Bluetooth: AC uses 3.4 GHz with boost
   enabled; battery uses the 2.0 GHz nominal ceiling with boost disabled.
+  After battery resume, ACPI can retain the nominal cap even with boost on.
+  The helper refreshes one idle Processor device for this single package
+  only if no Processor is cooling. Waybar reports actual policy limits.
 - **PCIe ASPM** = `powersave` via `pcie_aspm=force pcie_aspm.policy=powersave`
   in **`/etc/kernel/cmdline`** (the firmware does not grant OS ASPM
   control, so `force` is required). This is a **UKI**

@@ -905,9 +905,9 @@ set $crit        #f38ba8
 font pango:JetBrainsMono Nerd Font Propo Bold 12
 # Match the split indicator: it replaces the bottom/right edge of a sole child.
 client.focused           $bg $border  #ffffff $focus_border $focus_border
-client.focused_inactive  $bg $surface $tab_text_dim $bg $border
+client.focused_inactive  $bg $surface $tab_text_dim $bg #00000000
 client.focused_tab_title $bg $border  #ffffff
-client.unfocused         $bg $surface $tab_text_dim $bg $surface
+client.unfocused         $bg $surface $tab_text_dim $bg #00000000
 client.urgent            $bg $crit    #ffffff $bg $crit
 
 # === SwayFX visuals ===
@@ -917,12 +917,12 @@ default_floating_border pixel 3
 floating_modifier    $mod normal
 focus_follows_mouse  no
 focus_on_window_activation focus
-gaps inner           6
+gaps inner           4
 gaps horizontal      1
 gaps vertical        1
 # Keep a lone tiled/tabbed group flush to the workspace when maximized.
 smart_gaps           on
-corner_radius        10
+corner_radius        14
 animation_duration_ms 250
 # DEVIATION: `animation` only exists in the local build described in
 # scripts/install/swayfx-patches. Stock SwayFX rejects it, swaymsg -q keeps

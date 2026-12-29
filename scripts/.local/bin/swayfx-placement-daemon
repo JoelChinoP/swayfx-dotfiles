@@ -237,7 +237,9 @@ def maximize_window(con, remember=False) -> int:
         mark += f"_{r.x}_{r.y}_{r.width}_{r.height}"
     # Minimize temporarily floats a tiled container; retain its saved rect.
     prefix = "" if is_maximized(con) else f"mark --add {mark}, "
-    return checked_command(con, prefix + "floating disable, border none, shadows disable")
+    # The border stays: smart_borders hides it while the window is alone, and
+    # dropping it here left newly tiled windows borderless next to others.
+    return checked_command(con, prefix + "floating disable, shadows disable")
 
 
 def restore_geometry(con) -> str:
@@ -408,7 +410,7 @@ def update_borders(conn, tree=None) -> None:
     # SwayFX paints workspace descendants with client.focused even when no view has focus.
     desktop = focused.type == "workspace"
     if desktop != state.desktop_focused:
-        colors = ("$bg $surface $tab_text_dim $bg $surface" if desktop
+        colors = ("$bg $surface $tab_text_dim $bg #00000000" if desktop
                   else "$bg $border #ffffff $focus_border $focus_border")
         reply, = conn.command(f"client.focused {colors}")
         if reply.success:

@@ -191,12 +191,14 @@ Catppuccin. The project uses a neutral very-dark palette:
   2.2 to 3.9 ms in total, under a quarter of a 60 Hz frame. `blur_passes 2`
   saves at most 0.6 ms and `blur_xray` nothing, so passes 3 / radius 5 stay.
 - **Shadows**: disabled globally for GPU/battery savings.
-- **Corners**: `corner_radius 10`.
+- **Corners**: `corner_radius 14`.
 - **Borders**: `default_border pixel 3`, `default_floating_border pixel 3`,
   `smart_borders on`: a lone tiled window loses its border in the same
   transaction as its resize (a daemon `border none` afterwards forced a second
   client resize and stuttered the move animation). A lone floating window
-  keeps its 3 px resize border.
+  keeps its 3 px resize border. Only the focused border is painted (yellow);
+  unfocused child borders are transparent, so tiled windows sit 10 px apart
+  (3 + `gaps inner 4` + 3) and 8 px from the screen edge.
   Clicking the wallpaper leaves the resize border in place but removes the
   yellow focus highlight until a window is focused again.
 - **Outer gaps**: 1 px horizontal and vertical when the tiling area is shared.
